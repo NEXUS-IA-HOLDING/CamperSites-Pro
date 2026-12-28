@@ -79,9 +79,18 @@ Actuar desde el VPS como **guardián técnico continuo 24/7 de CamperSites Pro**
 ---
 
 ## Cadencia Operativa (Cron Jobs en VPS)
+- **Cada 5 minutos (`*/5 * * * *`):** `paypal_pro_activator.py --sync-paypal` (solo pagos exactos `4.99 EUR` -> `pro_monthly` +31d y `29.99 EUR` -> `pro_annual` +366d; ignora cafés `5.00 EUR` y Sentinel-IA `149.00 EUR`).
 - **Diario (08:00 CET):** Watchdog HTTP de APIs externas + `docs/version.json` + resumen de incidencias críticas a Telegram.
 - **Semanal (Domingo 14:00 CET):** Auditoría Python/SQL de calidad geoespacial, duplicados y columnas nulas en Supabase.
 - **Semanal (Lunes 09:00 CET):** Informe ejecutivo al CEO: salud de APIs, rutas críticas verificadas, top incidencias/feedback y acciones recomendadas de la semana.
+
+## Gestión de Licencias Pro (PayPal -> Supabase Auth Admin)
+Script: `~/.hermes/profiles/OptimizadorCamper/cron/paypal_pro_activator.py` (cargar antes `~/.hermes/profiles/OptimizadorCamper/.env` sin imprimir secretos):
+- Activar Pro mensual o anual: `--activate-email <email> --plan pro_monthly|pro_annual [--tx-id <tx>]`
+- Consultar estado de un usuario: `--check-email <email>`
+- Revocar acceso Pro: `--revoke-email <email>`
+- Listar usuarios Pro activos: `--list-pro`
+- Sincronizar pagos PayPal ahora: `--sync-paypal`
 
 ---
 
