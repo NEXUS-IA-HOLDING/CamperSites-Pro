@@ -136,10 +136,18 @@ export const createKeyExtractor = <T extends { id: string | number }>(
  * Utilidad para medir tiempo de ejecución
  * Útil para debugging de performance
  */
+const getNowMs = (): number => {
+  const perf =
+    typeof global !== 'undefined'
+      ? (global as { performance?: { now?: () => number } }).performance
+      : undefined;
+  return typeof perf?.now === 'function' ? perf.now() : Date.now();
+};
+
 export const measureTime = <T,>(fn: () => T, label: string = 'Operation'): T => {
-  const start = performance.now();
+  const start = getNowMs();
   const result = fn();
-  const end = performance.now();
+  const end = getNowMs();
   
   // Usar Logger en lugar de console.log directo
   Logger.debug('Performance', `${label} completado`, { 

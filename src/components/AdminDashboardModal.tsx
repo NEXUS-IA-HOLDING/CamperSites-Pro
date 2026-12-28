@@ -26,6 +26,8 @@ import {
   Share,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { supabase } from '../lib/supabase';
 import {
   adminService,
   AdminUserRecord,
@@ -54,6 +56,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   onClose,
   initialTab = 'servers',
 }) => {
+  const insets = useSafeAreaInsets();
+  const [authorized, setAuthorized] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
   const [loading, setLoading] = useState(true);
   const [refreshingServers, setRefreshingServers] = useState(false);
@@ -100,12 +104,14 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     if (visible) {
       if (initialTab) setActiveTab(initialTab);
       loadAllDashboardData();
+    } else {
+      setAuthorized(false);
     }
   }, [visible, initialTab]);
 
   // Auto-refresco cada 20 segundos mientras el panel está abierto en la pestaña de servidores
   useEffect(() => {
-    if (!visible || activeTab !== 'servers') return;
+    if (!visible || !authorized || activeTab !== 'servers') return;
     const interval = setInterval(() => {
       handlePingServersSilent();
     }, 20000);
@@ -140,6 +146,14 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const loadAllDashboardData = useCallback(async () => {
     setLoading(true);
     try {
+      const authCheck = await adminService.verifyAdminAccess();
+      if (!authCheck.authorized) {
+        setAuthorized(false);
+        setLoading(false);
+        return;
+      }
+      setAuthorized(true);
+
       const srv = await adminService.checkServersHealth();
       const [inc, stats, m, u, p, codesList] = await Promise.all([
         adminService.getIncidents(),
@@ -172,12 +186,17 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       Alert.alert('Campos requeridos', 'Por favor escribe un título y descripción de la incidencia.');
       return;
     }
+    let reporterEmail = 'soporte@campersites.es';
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user?.email) reporterEmail = user.email;
+    } catch {}
     await adminService.reportIncident({
       title: newIncTitle.trim(),
       description: newIncDesc.trim(),
       severity: newIncSeverity,
       vehicleType: newIncVehicle,
-      userEmail: 'equipo-ia@proton.me',
+      userEmail: reporterEmail,
       userName: 'Reporte Directo',
     });
     setNewIncTitle('');
@@ -458,7 +477,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
   return (
     <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose}>
-      <View style={styles.container}>
+      <View style={[styles.container, { paddingTop: Math.max(insets.top, 16) }]}>
         {/* CABECERA SUPERIOR DE CONTROL */}
         <View style={styles.header}>
           <View style={styles.headerTitleBox}>
@@ -593,6 +612,16 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
           <View style={styles.loadingContainer}>
             <ActivityIndicator size="large" color="#38BDF8" />
             <Text style={styles.loadingText}>Auditando servidores y base de datos en tiempo real...</Text>
+          </View>
+        ) : !authorized ? (
+          <View style={styles.loadingContainer}>
+            <Icon name="shield-lock" size={48} color="#EF4444" />
+            <Text style={[styles.loadingText, { color: '#F8FAFC', fontSize: 16, fontWeight: '800' }]}>
+              Acceso Restringido
+            </Text>
+            <Text style={[styles.loadingText, { textAlign: 'center', paddingHorizontal: 32 }]}>
+              Se requiere una sesión de administrador verificada para consultar este panel.
+            </Text>
           </View>
         ) : (
           <ScrollView style={styles.scrollArea} contentContainerStyle={styles.scrollContent}>
@@ -1555,7 +1584,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   <View style={styles.inputGroup}>
                     <Text style={styles.inputLabel}>Cuenta de PayPal para Cobros:</Text>
                     <View style={styles.textInputBox}>
-                      <Icon name="paypal" size={20} color="#0079C1" style={{ marginRight: 8 }} />
+                      <Icon name="credit-card-outline" size={20} color="#0079C1" style={{ marginRight: 8 }} />
                       <TextInput
                         style={styles.textInput}
                         placeholder="tu-correo@paypal.com"

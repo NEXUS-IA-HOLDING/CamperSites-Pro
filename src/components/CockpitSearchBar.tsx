@@ -17,10 +17,14 @@ import {
   Keyboard,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import haversine from 'haversine-distance';
 import { supabase } from '../lib/supabase';
 import { Logger } from '../utils/logger';
 import { offlineSpotVault } from '../services/OfflineSpotVaultService';
+
+const RECENT_SEARCHES_KEY = '@campersites_recent_searches';
+const MAX_RECENT_SEARCHES = 5;
 
 export interface QuickFilter {
   id: string;
@@ -32,11 +36,32 @@ export interface QuickFilter {
 
 export const QUICK_FILTERS: QuickFilter[] = [
   {
-    id: 'all',
-    label: '✨ Todos',
-    icon: 'star-circle-outline',
+    id: 'clean',
+    label: '🗺️ Mapa Limpio',
+    icon: 'map-outline',
     categories: [],
     color: '#38BDF8',
+  },
+  {
+    id: 'water',
+    label: '💧 Fuentes / Agua',
+    icon: 'water-pump',
+    categories: ['AREA_SERVICIOS', 'LLENADO_AGUA', 'VACIADO_AGUAS', 'FUENTE_AGUA'],
+    color: '#06B6D4',
+  },
+  {
+    id: 'glp',
+    label: '⛽ Gasolineras',
+    icon: 'gas-station',
+    categories: ['GASOLINERA_GLP', 'GASOLINERA'],
+    color: '#EF4444',
+  },
+  {
+    id: 'supermarket',
+    label: '🛒 Supermercados',
+    icon: 'cart',
+    categories: ['SUPERMERCADO'],
+    color: '#22C55E',
   },
   {
     id: 'camper',
@@ -49,57 +74,15 @@ export const QUICK_FILTERS: QuickFilter[] = [
     id: 'free_sleep',
     label: '🌙 Dormir Gratis',
     icon: 'weather-night',
-    categories: ['PERNOCTA_LIBRE', 'PARKING_PERMITIDO'],
+    categories: ['PERNOCTA_LIBRE', 'PARKING_PERMITIDO', 'AREA_DESCANSO'],
     color: '#818CF8',
   },
   {
-    id: 'moto_trail',
-    label: '🏍️ Moto / Monte',
-    icon: 'motorbike',
-    categories: ['MONTANA', 'MIRADOR', 'CASCADA'],
-    color: '#EA580C',
-  },
-  {
-    id: 'offroad_4x4',
-    label: '🚙 Pistas 4x4',
-    icon: 'car-traction-control',
-    categories: ['MONTANA', 'LAGO', 'MIRADOR', 'CASCADA'],
-    color: '#4D7C0F',
-  },
-  {
-    id: 'sos_help',
-    label: '🆘 SOS / Ayuda',
-    icon: 'lifebuoy',
-    categories: ['FARMACIA', 'AREA_SERVICIOS', 'GASOLINERA_GLP', 'AREA_DESCANSO'],
-    color: '#DC2626',
-  },
-  {
-    id: 'glp',
-    label: '⛽ GLP / Autogas',
-    icon: 'gas-station',
-    categories: ['GASOLINERA_GLP'],
-    color: '#EF4444',
-  },
-  {
-    id: 'truck',
-    label: '🚛 Camiones',
-    icon: 'truck',
-    categories: ['AREA_DESCANSO', 'AREA_SERVICIOS', 'RESTAURANTE', 'PARKING_PERMITIDO'],
-    color: '#F59E0B',
-  },
-  {
     id: 'food',
-    label: '🍽️ Bares / Restaurantes',
+    label: '🍽️ Restaurantes',
     icon: 'silverware-fork-knife',
     categories: ['RESTAURANTE', 'BAR', 'BAR_CAFETERIA'],
     color: '#FB923C',
-  },
-  {
-    id: 'services',
-    label: '💧 Agua y Servicios',
-    icon: 'water-pump',
-    categories: ['LLENADO_AGUA', 'VACIADO_AGUAS', 'LAVANDERIA', 'LAVADERO_COCHES'],
-    color: '#06B6D4',
   },
   {
     id: 'radars',
@@ -107,6 +90,34 @@ export const QUICK_FILTERS: QuickFilter[] = [
     icon: 'speedometer',
     categories: ['RADAR'],
     color: '#DC2626',
+  },
+  {
+    id: 'sos_help',
+    label: '🆘 Farmacias / SOS',
+    icon: 'lifebuoy',
+    categories: ['FARMACIA', 'AREA_SERVICIOS', 'GASOLINERA_GLP', 'AREA_DESCANSO'],
+    color: '#DC2626',
+  },
+  {
+    id: 'moto_trail',
+    label: '🏍️ Moto / Monte',
+    icon: 'motorbike',
+    categories: ['RUTA_MOTO_MONTE', 'MONTANA', 'MIRADOR', 'CASCADA'],
+    color: '#EA580C',
+  },
+  {
+    id: 'offroad_4x4',
+    label: '🚙 Pistas 4x4',
+    icon: 'car-traction-control',
+    categories: ['PISTA_4X4', 'MONTANA', 'LAGO', 'MIRADOR', 'CASCADA'],
+    color: '#4D7C0F',
+  },
+  {
+    id: 'all',
+    label: '✨ Ver Todos',
+    icon: 'star-circle-outline',
+    categories: [],
+    color: '#64748B',
   },
 ];
 
@@ -173,48 +184,128 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
   const [query, setQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [results, setResults] = useState<SearchResultItem[]>([]);
+  const [recentSearches, setRecentSearches] = useState<SearchResultItem[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [showResults, setShowResults] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const userDismissedRef = useRef<boolean>(false);
   const searchTimeout = useRef<any>(null);
+  const requestSeqRef = useRef<number>(0);
   const currentCoordsRef = useRef(currentCoords);
   currentCoordsRef.current = currentCoords;
+
+  useEffect(() => {
+    AsyncStorage.getItem(RECENT_SEARCHES_KEY)
+      .then((raw) => {
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) setRecentSearches(parsed.slice(0, MAX_RECENT_SEARCHES));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const persistRecentSearch = async (item: SearchResultItem) => {
+    try {
+      const updated = [
+        item,
+        ...recentSearches.filter(
+          (r) => r.id !== item.id && `${r.latitude.toFixed(4)}_${r.longitude.toFixed(4)}` !== `${item.latitude.toFixed(4)}_${item.longitude.toFixed(4)}`
+        ),
+      ].slice(0, MAX_RECENT_SEARCHES);
+      setRecentSearches(updated);
+      await AsyncStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(updated));
+    } catch {}
+  };
+
+  const scoreSearchResult = (item: SearchResultItem, qLower: string): number => {
+    if (!qLower) return 0;
+    const nameLower = (item.name || '').toLowerCase();
+    const addrLower = `${item.address || ''} ${item.description || ''}`.toLowerCase();
+    let score = 0;
+
+    if (nameLower === qLower) score += 1000;
+    else if (nameLower.startsWith(qLower)) score += 650;
+    else if (nameLower.includes(` ${qLower}`) || nameLower.includes(qLower)) score += 400;
+    else if (addrLower.includes(qLower)) score += 180;
+
+    const cat = (item.category || '').toUpperCase();
+    if (
+      cat === 'CIUDAD' ||
+      cat === 'CITY' ||
+      cat === 'TOWN' ||
+      cat === 'VILLAGE' ||
+      cat === 'DESTINO_CAMPER' ||
+      cat === 'EUROPA_TOP'
+    ) {
+      score += 220;
+    }
+
+    // Desempate suave por cercanía (máximo +60 puntos si está muy cerca)
+    if (item.distanceKm !== undefined) {
+      score += Math.max(0, 60 - Math.min(60, item.distanceKm * 0.1));
+    }
+    return score;
+  };
 
   // Obtener sugerencias instantáneas locales (0ms de latencia)
   const getInstantSuggestions = (cleanQuery: string): SearchResultItem[] => {
     const combined: SearchResultItem[] = [];
     const seen = new Set<string>();
+    const coords = currentCoordsRef.current;
 
     if (!cleanQuery) {
+      // Búsquedas recientes primero (hasta 5)
+      recentSearches.forEach((rec) => {
+        const key = `${rec.latitude.toFixed(4)}_${rec.longitude.toFixed(4)}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          combined.push({
+            ...rec,
+            distanceKm: coords
+              ? Math.round(
+                  haversine(
+                    { latitude: coords.latitude, longitude: coords.longitude },
+                    { latitude: rec.latitude, longitude: rec.longitude }
+                  ) / 100
+                ) / 10
+              : rec.distanceKm,
+          });
+        }
+      });
+
       // Destinos populares sugeridos por defecto
       POPULAR_DESTINATIONS.forEach((dest) => {
         const key = `${dest.latitude.toFixed(4)}_${dest.longitude.toFixed(4)}`;
-        seen.add(key);
-        combined.push({
-          id: dest.id,
-          name: dest.name,
-          latitude: dest.latitude,
-          longitude: dest.longitude,
-          category: dest.category,
-          description: dest.subtitle,
-          address: dest.subtitle,
-          distanceKm: currentCoords
-            ? Math.round(
-                haversine(
-                  { latitude: currentCoords.latitude, longitude: currentCoords.longitude },
-                  { latitude: dest.latitude, longitude: dest.longitude }
-                ) / 100
-              ) / 10
-            : undefined,
-        });
+        if (!seen.has(key)) {
+          seen.add(key);
+          combined.push({
+            id: dest.id,
+            name: dest.name,
+            latitude: dest.latitude,
+            longitude: dest.longitude,
+            category: dest.category,
+            description: dest.subtitle,
+            address: dest.subtitle,
+            distanceKm: coords
+              ? Math.round(
+                  haversine(
+                    { latitude: coords.latitude, longitude: coords.longitude },
+                    { latitude: dest.latitude, longitude: dest.longitude }
+                  ) / 100
+                ) / 10
+              : undefined,
+          });
+        }
       });
       return combined;
     }
 
+    const qLower = cleanQuery.toLowerCase();
+
     // Filtrar destinos populares que coincidan con la búsqueda
-    POPULAR_DESTINATIONS.filter((d) =>
-      d.name.toLowerCase().includes(cleanQuery.toLowerCase()) ||
-      d.subtitle.toLowerCase().includes(cleanQuery.toLowerCase())
+    POPULAR_DESTINATIONS.filter(
+      (d) => d.name.toLowerCase().includes(qLower) || d.subtitle.toLowerCase().includes(qLower)
     ).forEach((dest) => {
       const key = `${dest.latitude.toFixed(4)}_${dest.longitude.toFixed(4)}`;
       seen.add(key);
@@ -226,10 +317,10 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
         category: dest.category,
         description: dest.subtitle,
         address: dest.subtitle,
-        distanceKm: currentCoords
+        distanceKm: coords
           ? Math.round(
               haversine(
-                { latitude: currentCoords.latitude, longitude: currentCoords.longitude },
+                { latitude: coords.latitude, longitude: coords.longitude },
                 { latitude: dest.latitude, longitude: dest.longitude }
               ) / 100
             ) / 10
@@ -252,10 +343,10 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
             category: spot.category,
             description: spot.description,
             address: [spot.address, spot.city, spot.province].filter(Boolean).join(', '),
-            distanceKm: currentCoords
+            distanceKm: coords
               ? Math.round(
                   haversine(
-                    { latitude: currentCoords.latitude, longitude: currentCoords.longitude },
+                    { latitude: coords.latitude, longitude: coords.longitude },
                     { latitude: spot.latitude, longitude: spot.longitude }
                   ) / 100
                 ) / 10
@@ -265,24 +356,22 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
       });
     } catch {}
 
-    if (currentCoords) {
-      combined.sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
-    }
+    combined.sort((a, b) => scoreSearchResult(b, qLower) - scoreSearchResult(a, qLower));
     return combined;
   };
 
-  // Búsqueda inteligente continua controlada
+  // Búsqueda inteligente continua controlada con guarda de secuencia anti-sobrescritura
   useEffect(() => {
     const cleanQuery = query.trim();
 
-    // Guard: si el usuario cerró explícitamente o no hay texto y no está enfocado, mantener cerrado
     if (userDismissedRef.current || (!isFocused && !cleanQuery)) {
       setShowResults(false);
       return;
     }
 
-    // Si la consulta está vacía pero el campo está enfocado y no fue descartado, mostrar populares
     if (!cleanQuery) {
+      requestSeqRef.current += 1;
+      setSearchError(null);
       if (isFocused && !userDismissedRef.current) {
         const defaultDestinations = getInstantSuggestions('');
         setResults(defaultDestinations);
@@ -294,11 +383,13 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
       return;
     }
 
-    // 1. Mostrar sugerencias instantáneas locales al escribir
     const instantMatches = getInstantSuggestions(cleanQuery);
-    if (instantMatches.length > 0 && !userDismissedRef.current) {
+    setSearchError(null);
+    if (!userDismissedRef.current) {
       setResults(instantMatches);
-      setShowResults(true);
+      if (instantMatches.length > 0) {
+        setShowResults(true);
+      }
     }
 
     if (cleanQuery.length < 2) {
@@ -310,10 +401,15 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
       clearTimeout(searchTimeout.current);
     }
 
-    // 2. Debounce rápido (180ms) para consultar geocodificador de Europa y nube
+    const seq = ++requestSeqRef.current;
+
     searchTimeout.current = setTimeout(async () => {
-      if (userDismissedRef.current) return;
+      if (userDismissedRef.current || seq !== requestSeqRef.current) return;
       setIsSearching(true);
+      setSearchError(null);
+      let cloudFailed = false;
+      let geoFailed = false;
+
       try {
         const safeQuery = cleanQuery.replace(/[%_,()"\\]/g, ' ').trim();
         const combinedResults: SearchResultItem[] = [...instantMatches];
@@ -328,6 +424,8 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
             .select('id, name, latitude, longitude, category, description, address')
             .or(`name.ilike.%${safeQuery}%,address.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%`)
             .limit(10);
+
+          if (seq !== requestSeqRef.current) return;
 
           if (!error && data) {
             data.forEach((item) => {
@@ -347,8 +445,11 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
                 });
               }
             });
+          } else if (error) {
+            cloudFailed = true;
           }
         } catch (cloudErr) {
+          cloudFailed = true;
           Logger.warn('CockpitSearchBar', 'Cloud search offline', cloudErr);
         }
 
@@ -357,11 +458,13 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
           const photonLat = currentCoordsRef.current?.latitude || 40.4168;
           const photonLng = currentCoordsRef.current?.longitude || -3.7038;
           const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(cleanQuery)}&lat=${photonLat}&lon=${photonLng}&limit=6`;
-          
+
           const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 2000);
+          const timeoutId = setTimeout(() => controller.abort(), 3500);
           const geoRes = await fetch(photonUrl, { signal: controller.signal });
           clearTimeout(timeoutId);
+
+          if (seq !== requestSeqRef.current) return;
 
           if (geoRes.ok) {
             const geoData = await geoRes.json();
@@ -399,21 +502,33 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
                 }
               });
             }
+          } else {
+            geoFailed = true;
           }
-        } catch (_) {}
-
-        if (currentCoordsRef.current) {
-          combinedResults.sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
+        } catch (_) {
+          geoFailed = true;
         }
 
-        if (!userDismissedRef.current) {
-          setResults(combinedResults);
-          setShowResults(combinedResults.length > 0);
+        if (seq !== requestSeqRef.current || userDismissedRef.current) return;
+
+        const qLower = cleanQuery.toLowerCase();
+        combinedResults.sort((a, b) => scoreSearchResult(b, qLower) - scoreSearchResult(a, qLower));
+
+        setResults(combinedResults);
+        if (combinedResults.length === 0 && cloudFailed && geoFailed) {
+          setSearchError('Sin conexión para buscar nuevos destinos.');
         }
+        setShowResults(true);
       } catch (e) {
         Logger.error('CockpitSearchBar', 'Fallo de búsqueda', e);
+        if (seq === requestSeqRef.current) {
+          setSearchError('No se pudo completar la búsqueda.');
+          setShowResults(true);
+        }
       } finally {
-        setIsSearching(false);
+        if (seq === requestSeqRef.current) {
+          setIsSearching(false);
+        }
       }
     }, 180);
 
@@ -428,13 +543,16 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
     setIsFocused(false);
     setShowResults(false);
     setQuery(item.name);
+    persistRecentSearch(item);
     onSelectSearchResult(item);
   };
 
   const handleClear = () => {
+    requestSeqRef.current += 1;
     userDismissedRef.current = true;
     setQuery('');
     setResults([]);
+    setSearchError(null);
     setShowResults(false);
     setIsFocused(false);
     Keyboard.dismiss();
@@ -499,13 +617,17 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
       </View>
 
       {/* Resultados desplegables con diseño de tarjeta táctica */}
-      {showResults && results.length > 0 && (
+      {showResults && (
         <View style={styles.resultsDropdown}>
           <View style={styles.dropdownHeader}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <Icon name="compass-outline" size={14} color="#38BDF8" style={{ marginRight: 6 }} />
               <Text style={styles.dropdownHeaderText}>
-                {query.trim().length === 0 ? 'DESTINOS RECOMENDADOS' : 'SUGERENCIAS DE UBICACIÓN'}
+                {query.trim().length === 0
+                  ? recentSearches.length > 0
+                    ? 'RECIENTES Y RECOMENDADOS'
+                    : 'DESTINOS RECOMENDADOS'
+                  : 'RESULTADOS DE BÚSQUEDA'}
               </Text>
             </View>
             <TouchableOpacity
@@ -519,49 +641,63 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
               <Icon name="close" size={16} color="#94A3B8" />
             </TouchableOpacity>
           </View>
-          <FlatList
-            data={results}
-            keyExtractor={(item) => item.id}
-            keyboardShouldPersistTaps="handled"
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={styles.resultRow}
-                onPress={() => handleSelectResult(item)}
-                activeOpacity={0.7}>
-                <View style={styles.resultIconPod}>
-                  <Icon
-                    name={
-                      item.category.includes('CAMP')
-                        ? 'tent'
-                        : item.category.includes('GAS')
-                        ? 'gas-station'
-                        : item.category.includes('REST')
-                        ? 'silverware-fork-knife'
-                        : item.category.includes('BAR')
-                        ? 'glass-cocktail'
-                        : 'map-marker'
-                    }
-                    size={18}
-                    color="#10B981"
-                  />
-                </View>
-                <View style={styles.resultInfo}>
-                  <Text style={styles.resultTitle} numberOfLines={1}>
-                    {item.name}
-                  </Text>
-                  <Text style={styles.resultSub} numberOfLines={1}>
-                    {item.address || item.category.replace(/_/g, ' ')}
-                  </Text>
-                </View>
-                {item.distanceKm !== undefined && (
-                  <View style={styles.distanceBadge}>
-                    <Text style={styles.distanceText}>{item.distanceKm} km</Text>
+          {results.length === 0 && !isSearching ? (
+            <View style={styles.emptyResultBox}>
+              <Icon
+                name={searchError ? 'wifi-off' : 'map-search-outline'}
+                size={22}
+                color={searchError ? '#F87171' : '#64748B'}
+                style={{ marginBottom: 6 }}
+              />
+              <Text style={styles.emptyResultText}>
+                {searchError || `No hay resultados para "${query.trim()}"`}
+              </Text>
+            </View>
+          ) : (
+            <FlatList
+              data={results}
+              keyExtractor={(item) => item.id}
+              keyboardShouldPersistTaps="handled"
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={styles.resultRow}
+                  onPress={() => handleSelectResult(item)}
+                  activeOpacity={0.7}>
+                  <View style={styles.resultIconPod}>
+                    <Icon
+                      name={
+                        item.category.includes('CAMP')
+                          ? 'tent'
+                          : item.category.includes('GAS')
+                          ? 'gas-station'
+                          : item.category.includes('REST')
+                          ? 'silverware-fork-knife'
+                          : item.category.includes('BAR')
+                          ? 'glass-cocktail'
+                          : 'map-marker'
+                      }
+                      size={18}
+                      color="#10B981"
+                    />
                   </View>
-                )}
-              </TouchableOpacity>
-            )}
-            style={{ maxHeight: 240 }}
-          />
+                  <View style={styles.resultInfo}>
+                    <Text style={styles.resultTitle} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    <Text style={styles.resultSub} numberOfLines={1}>
+                      {item.address || item.category.replace(/_/g, ' ')}
+                    </Text>
+                  </View>
+                  {item.distanceKm !== undefined && (
+                    <View style={styles.distanceBadge}>
+                      <Text style={styles.distanceText}>{item.distanceKm} km</Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              )}
+              style={{ maxHeight: 240 }}
+            />
+          )}
         </View>
       )}
 
@@ -602,7 +738,13 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
               <TouchableOpacity
                 key={f.id}
                 activeOpacity={0.8}
-                onPress={() => onSelectFilter(f)}
+                onPress={() => {
+                  if (activeFilterId === f.id && f.id !== 'clean') {
+                    onSelectFilter(QUICK_FILTERS[0]);
+                  } else {
+                    onSelectFilter(f);
+                  }
+                }}
                 style={[
                   styles.filterChip,
                   isActive && {
@@ -627,11 +769,20 @@ export const CockpitSearchBar: React.FC<CockpitSearchBarProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    position: 'absolute',
-    top: Platform.OS === 'ios' ? 48 : 20,
-    left: 14,
-    right: 14,
+    width: '100%',
     zIndex: 100,
+  },
+  emptyResultBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 18,
+    paddingHorizontal: 16,
+  },
+  emptyResultText: {
+    color: '#94A3B8',
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
   },
   searchBar: {
     flexDirection: 'row',
@@ -757,8 +908,8 @@ const styles = StyleSheet.create({
   advancedFilterTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(2, 132, 199, 0.2)',
-    borderColor: 'rgba(56, 189, 248, 0.6)',
+    backgroundColor: 'rgba(15, 23, 42, 0.92)',
+    borderColor: 'rgba(56, 189, 248, 0.65)',
   },
   advancedFilterTriggerActive: {
     backgroundColor: '#0284C7',

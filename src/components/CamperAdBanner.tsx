@@ -14,8 +14,8 @@ import {
   Text,
   TouchableOpacity,
   Linking,
-  Platform,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { adMobService, CamperSponsoredAd } from '../services/AdMobService';
 
@@ -28,6 +28,7 @@ export const CamperAdBanner: React.FC<CamperAdBannerProps> = ({
   placement = 'feed',
   onPressAd,
 }) => {
+  const insets = useSafeAreaInsets();
   const [visible, setVisible] = useState(false);
   const [currentAd, setCurrentAd] = useState<CamperSponsoredAd | null>(null);
 
@@ -59,7 +60,14 @@ export const CamperAdBanner: React.FC<CamperAdBannerProps> = ({
   if (!visible || !currentAd) return null;
 
   return (
-    <View style={[styles.container, placement === 'bottom_bar' && styles.bottomBarContainer]}>
+    <View
+      style={[
+        styles.container,
+        placement === 'bottom_bar' && [
+          styles.bottomBarContainer,
+          { bottom: insets.bottom + 88 },
+        ],
+      ]}>
       <TouchableOpacity
         style={[styles.adCard, { borderColor: currentAd.accentColor + '40' }]}
         activeOpacity={0.88}
@@ -109,7 +117,7 @@ const styles = StyleSheet.create({
   },
   bottomBarContainer: {
     position: 'absolute',
-    bottom: Platform.OS === 'ios' ? 84 : 76,
+    bottom: 88,
     left: 0,
     right: 0,
     zIndex: 90,

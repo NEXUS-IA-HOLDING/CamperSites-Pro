@@ -13,15 +13,65 @@
 import {
   TravelPlan,
   DayStage,
-  PlannedStop,
-  OvernightSpot,
   VehicleCategory,
   camperTravelPlannerService,
 } from './CamperTravelPlannerService';
-import { ClearanceHazardService } from './ClearanceHazardService';
-import { FuelPriceService, FuelStationItem } from './FuelPriceService';
-import { camperWeatherService } from './CamperWeatherService';
+import { offlineSpotVault } from './OfflineSpotVaultService';
 import { Logger } from '../utils/logger';
+
+const REGION_COORDS_LNG_LAT: Record<string, [number, number]> = {
+  madrid: [-3.7038, 40.4168],
+  barcelona: [2.1734, 41.3851],
+  valencia: [-0.3763, 39.4699],
+  bilbao: [-2.9350, 43.2630],
+  sevilla: [-5.9845, 37.3891],
+  malaga: [-4.4214, 36.7213],
+  málaga: [-4.4214, 36.7213],
+  zaragoza: [-0.8891, 41.6488],
+  cantabria: [-3.8099, 43.4623],
+  galicia: [-8.5448, 42.8782],
+  pirineos: [-0.0880, 42.6586],
+  'cabo de gata': [-2.1235, 36.7834],
+  almeria: [-2.4637, 36.8340],
+  almería: [-2.4637, 36.8340],
+  asturias: [-5.1292, 43.3533],
+  cadiz: [-5.6069, 36.0143],
+  cádiz: [-5.6069, 36.0143],
+  tarifa: [-5.6069, 36.0143],
+  algarve: [-8.6725, 37.1028],
+  portugal: [-8.6291, 41.1579],
+  navarra: [-1.5945, 42.1762],
+  bardenas: [-1.5175, 42.2098],
+  provenza: [6.2234, 43.8456],
+  dolomitas: [11.7583, 46.5083],
+};
+
+function resolveRegionCoord(name: string, fallback: [number, number]): [number, number] {
+  const key = name.trim().toLowerCase();
+  if (REGION_COORDS_LNG_LAT[key]) return REGION_COORDS_LNG_LAT[key];
+  for (const [k, coord] of Object.entries(REGION_COORDS_LNG_LAT)) {
+    if (key.includes(k)) return coord;
+  }
+  return fallback;
+}
+
+function interpolateLngLat(
+  orig: [number, number],
+  dest: [number, number],
+  t: number
+): [number, number] {
+  const clamped = Math.max(0, Math.min(1, t));
+  return [
+    Number((orig[0] + (dest[0] - orig[0]) * clamped).toFixed(4)),
+    Number((orig[1] + (dest[1] - orig[1]) * clamped).toFixed(4)),
+  ];
+}
+
+function approxKmBetween(a: [number, number], b: [number, number]): number {
+  const dLat = (b[1] - a[1]) * 111.32;
+  const dLng = (b[0] - a[0]) * 111.32 * Math.cos(((a[1] + b[1]) / 2) * (Math.PI / 180));
+  return Math.sqrt(dLat * dLat + dLng * dLng);
+}
 
 export interface CamperAIPromptOptions {
   vehicleCategory?: VehicleCategory;
@@ -106,22 +156,9 @@ export class CamperAICopilotService {
     Logger.info('CamperAICopilot', `Iniciando generación con prompt: "${userPrompt}"`);
 
     onProgress?.('🧠 Analizando intención de ruta, origen y destino...');
-    await this.delay(350);
-
     const intent = this.parsePromptIntent(userPrompt, options);
 
-    onProgress?.('🛡️ Verificando catálogo nacional de barreras de gálibo y puentes bajos...');
-    await this.delay(400);
-
-    onProgress?.('⛽ Localizando estaciones de repostaje oficiales MITECO con precio mínimo...');
-    await this.delay(450);
-
-    onProgress?.('💨 Analizando previsiones meteorológicas y rachas de viento lateral...');
-    await this.delay(350);
-
-    onProgress?.('📍 Construyendo etapas día a día con paradas de vaciado y pernocta...');
-    await this.delay(400);
-
+    onProgress?.('🛡️ Verificando corredor, gálibo y áreas camper...');
     const plan = await this.buildTailoredPlan(intent, userPrompt, options);
 
     // Guardar en la persistencia local de viajes
@@ -247,7 +284,7 @@ export class CamperAICopilotService {
 
     const totalDistanceKm = stages.reduce((acc, s) => acc + s.drivingKm, 0);
     const totalDrivingHours = Math.round((stages.reduce((acc, s) => acc + s.estimatedMinutes, 0) / 60) * 10) / 10;
-    const estimatedBudgetEur = Math.round((totalDistanceKm / 100) * 9.5 * 1.38 + stages.reduce((acc, s) => acc + s.overnight.pricePerNight, 0));
+    const estimatedBudgetEur = Math.round((totalDistanceKm / 100) * 9.5 * 1.38 + stages.reduce((acc, s) => acc + (s.overnight?.pricePerNight || 0), 0));
 
     return {
       id: `ai_plan_${Date.now()}`,
@@ -436,65 +473,91 @@ export class CamperAICopilotService {
         });
       }
     } else {
-      // CORREDOR GENÉRICO INTELIGENTE (GALICIA, PIRINEOS, CABO DE GATA O RUTAS ABIERTAS)
-      const dayDist = Math.round(500 / intent.days);
+      // CORREDOR GEOCODIFICADO POR ETAPAS REALES (GALICIA, PIRINEOS, CABO DE GATA, ASTURIAS, ETC.)
+      const originCoord = resolveRegionCoord(intent.origin, [-3.7038, 40.4168]);
+      const destCoord = resolveRegionCoord(intent.destination, [-2.1235, 36.7834]);
+      const corridorTotalKm = Math.max(120, Math.round(approxKmBetween(originCoord, destCoord) * 1.2));
+      const dayDist = Math.max(45, Math.round(corridorTotalKm / Math.max(1, intent.days)));
+      const vaultSpots = offlineSpotVault.getAllSpots();
+
       for (let d = 1; d <= intent.days; d++) {
         const isLast = d === intent.days;
+        const t = intent.days === 1 ? 1 : d / intent.days;
+        const stageCoord = interpolateLngLat(originCoord, destCoord, t);
+        const midStopCoord = interpolateLngLat(originCoord, destCoord, Math.max(0.05, t - 0.12));
+
+        // Buscar spot real más cercano en bóveda dentro de ~85 km
+        let nearestSpot = null as (typeof vaultSpots)[number] | null;
+        let bestKm = 85;
+        for (const spot of vaultSpots) {
+          const spotKm = approxKmBetween(stageCoord, [spot.longitude, spot.latitude]);
+          if (spotKm < bestKm) {
+            bestKm = spotKm;
+            nearestSpot = spot;
+          }
+        }
+
+        const overnightCoord: [number, number] = nearestSpot
+          ? [Number(nearestSpot.longitude.toFixed(4)), Number(nearestSpot.latitude.toFixed(4))]
+          : stageCoord;
+
         stages.push({
           dayNumber: d,
-          title: `Etapa ${d}: ${intent.origin} hacia ${intent.destination} (${d === 1 ? 'Inicio' : isLast ? 'Llegada y Relax' : 'Corredor Escénico'})`,
-          startCity: d === 1 ? intent.origin : `Población Etapa ${d - 1}`,
-          endCity: isLast ? intent.destination : `Etapa ${d} Ruta`,
+          title: `Etapa ${d}: ${intent.origin} hacia ${intent.destination} (${d === 1 ? 'Salida' : isLast ? 'Llegada' : 'En Ruta'})`,
+          startCity: d === 1 ? intent.origin : `Corredor ${intent.destination} (Etapa ${d - 1})`,
+          endCity: isLast ? intent.destination : `${intent.destination} · Parada ${d}`,
           drivingKm: dayDist,
           estimatedMinutes: Math.round((dayDist / 68) * 60),
           stops: [
             {
-              id: `stop_miteco_${d}`,
-              name: `Gasolinera Económica MITECO Etapa ${d}`,
+              id: `stop_fuel_${d}`,
+              name: `Estación de Servicio en ruta · Etapa ${d}`,
               type: 'poi',
-              coordinates: [-3.7038, 40.4168],
-              address: `Corredor Nacional km ${d * 140}`,
+              coordinates: midStopCoord,
+              address: `Corredor hacia ${intent.destination} (Etapa ${d})`,
               durationMinutes: 15,
-              notes: 'Precio diésel y GLP verificado por debajo de la media provincial.',
+              notes: 'Verifica el precio diésel/GLP en tiempo real desde el Comparador MITECO de cabina.',
             },
             {
               id: `stop_dump_${d}`,
-              name: `Punto de Vaciado Ecológico Etapa ${d}`,
+              name: `Área Técnica y Vaciado Etapa ${d}`,
               type: 'water_dump',
-              coordinates: [-3.7038, 40.4168],
-              address: `Área de Servicio km ${d * 110}`,
+              coordinates: stageCoord,
+              address: `Acceso ${intent.destination} Etapa ${d}`,
               durationMinutes: 20,
-              notes: 'Vaciado de aguas residuales y llenado de agua limpia.',
+              notes: 'Vaciado de aguas grises/negras y llenado de agua potable.',
             },
           ],
           overnight: {
-            id: `overnight_ai_${d}`,
-            name: intent.preferFreeOvernight
-              ? `Área Gratuita & Mirador Etapa ${d}`
-              : `Camper Park con Servicios Etapa ${d}`,
+            id: nearestSpot ? `overnight_${nearestSpot.id}_${d}` : `overnight_ai_${d}`,
+            name: nearestSpot
+              ? nearestSpot.name
+              : intent.preferFreeOvernight
+              ? `Zona Pernocta Libre · ${intent.destination} (Etapa ${d})`
+              : `Área Camper · ${intent.destination} (Etapa ${d})`,
             type: intent.preferFreeOvernight ? 'wild_permitted' : 'public_camper_area',
-            coordinates: [-3.7038, 40.4168],
-            address: `Población Etapa ${d}, ${intent.destination}`,
-            pricePerNight: intent.preferFreeOvernight ? 0 : 12,
-            hasElectricity: !intent.preferFreeOvernight,
-            hasWater: true,
+            coordinates: overnightCoord,
+            address: nearestSpot?.address || nearestSpot?.city || `${intent.destination} · Etapa ${d}`,
+            pricePerNight: nearestSpot && typeof nearestSpot.price === 'number'
+              ? nearestSpot.price
+              : intent.preferFreeOvernight
+              ? 0
+              : 12,
+            hasElectricity: nearestSpot ? Boolean(nearestSpot.has_electricity) : !intent.preferFreeOvernight,
+            hasWater: nearestSpot ? Boolean(nearestSpot.has_water ?? true) : true,
             hasWasteDump: true,
             isB2BBookable: false,
-            notes: 'Verificado sin barreras de altura en accesos. Suelo firme apto para autocaravanas pesadas.',
+            notes: nearestSpot?.description || 'Verificado sin barreras de gálibo conocidas en la planificación base.',
           },
           tipsForVanlife: [
-            'Verificación de gálibo: Sin arcos limitadores de 2.2m en el radio de acceso.',
-            'Comprueba la previsión meteorológica antes de anclar calzos en zonas expuestas.',
+            'Verifica altura libre en los últimos metros de acceso mediante el mapa de cabina.',
+            'Comprueba la previsión meteorológica en tiempo real antes de desplegar el toldo.',
           ],
         });
       }
     }
 
     return stages;
-  }
-
-  private static delay(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 }
 

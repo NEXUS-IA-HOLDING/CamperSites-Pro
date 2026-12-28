@@ -68,7 +68,6 @@ export interface DayStage {
   estimatedMinutes: number;
   stops: PlannedStop[];
   overnight?: OvernightSpot;
-  overnightSpot?: OvernightSpot;
   recommendedAction?: {
     type: 'book_pitch' | 'book_ferry' | 'buy_insurance' | 'refill_lpg';
     title: string;
@@ -779,7 +778,7 @@ export const PRESET_ITINERARIES: TravelPlan[] = [
             notes: 'Cruz de la Victoria suspendida sobre el río Sella.',
           },
         ],
-        overnightSpot: {
+        overnight: {
           id: 'overnight_cangas_area',
           name: 'Área de Autocaravanas Cangas de Onís',
           type: 'free_area',
@@ -830,7 +829,7 @@ export const PRESET_ITINERARIES: TravelPlan[] = [
             notes: 'Escenario de películas míticas como Indiana Jones.',
           },
         ],
-        overnightSpot: {
+        overnight: {
           id: 'overnight_cabo_gata_camper',
           name: 'Cabo de Gata Camper Park',
           type: 'b2b_campsite',
@@ -880,7 +879,7 @@ export const PRESET_ITINERARIES: TravelPlan[] = [
             address: 'Mérida, Badajoz',
           },
         ],
-        overnightSpot: {
+        overnight: {
           id: 'overnight_merida_camper',
           name: 'Área Camper Mérida Teatro Romano',
           type: 'b2b_campsite',
@@ -930,7 +929,7 @@ export const PRESET_ITINERARIES: TravelPlan[] = [
             address: 'Setenil de las Bodegas, Cádiz',
           },
         ],
-        overnightSpot: {
+        overnight: {
           id: 'overnight_ronda_area',
           name: 'Área Autocaravanas La Rondeña',
           type: 'b2b_campsite',
@@ -980,7 +979,7 @@ export const PRESET_ITINERARIES: TravelPlan[] = [
             address: 'Camariñas, A Coruña',
           },
         ],
-        overnightSpot: {
+        overnight: {
           id: 'overnight_fisterra_camper',
           name: 'Área Camper Finisterre O Cabalo',
           type: 'b2b_campsite',
@@ -1030,7 +1029,7 @@ export const PRESET_ITINERARIES: TravelPlan[] = [
             address: 'Bardenas Reales, Navarra',
           },
         ],
-        overnightSpot: {
+        overnight: {
           id: 'overnight_arguedas_cuevas',
           name: 'Área Municipal Camper Arguedas (Junto a las Cuevas)',
           type: 'free_area',
@@ -1080,7 +1079,7 @@ export const PRESET_ITINERARIES: TravelPlan[] = [
             address: 'Sagres, Algarve, Portugal',
           },
         ],
-        overnightSpot: {
+        overnight: {
           id: 'overnight_sagres_camper',
           name: 'Área de Serviço para Autocaravanas Sagres',
           type: 'b2b_campsite',
@@ -1130,7 +1129,7 @@ export const PRESET_ITINERARIES: TravelPlan[] = [
             address: 'Passo Sella, Dolomitas, Italia',
           },
         ],
-        overnightSpot: {
+        overnight: {
           id: 'overnight_cortina_camper',
           name: 'Camping Cortina Dolomiti Resort',
           type: 'b2b_campsite',
@@ -1180,7 +1179,7 @@ export const PRESET_ITINERARIES: TravelPlan[] = [
             address: 'Triberg, Baden-Württemberg, Alemania',
           },
         ],
-        overnightSpot: {
+        overnight: {
           id: 'overnight_titisee_stellplatz',
           name: 'Wohnmobilstellplatz am Titisee',
           type: 'b2b_campsite',
@@ -1230,7 +1229,7 @@ export const PRESET_ITINERARIES: TravelPlan[] = [
             address: 'Rougon, Gargantas del Verdon, Francia',
           },
         ],
-        overnightSpot: {
+        overnight: {
           id: 'overnight_moustiers_aire',
           name: 'Aire Camping-Car Park Moustiers-Sainte-Marie',
           type: 'b2b_campsite',
@@ -1280,7 +1279,7 @@ export const PRESET_ITINERARIES: TravelPlan[] = [
             address: 'Parada de Sil, Ourense',
           },
         ],
-        overnightSpot: {
+        overnight: {
           id: 'overnight_parada_sil_area',
           name: 'Área Municipal Camper Parada de Sil',
           type: 'free_area',

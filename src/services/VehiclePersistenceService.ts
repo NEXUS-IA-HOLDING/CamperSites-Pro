@@ -12,11 +12,55 @@ export const LEGACY_KEYS = {
   PROFILE_COMPLETED: '@camper_profile_completed',
 } as const;
 
+export interface VehicleDimensionsPayload {
+  height: number;
+  width: number;
+  length: number;
+  weight: number;
+  excludeTolls?: boolean;
+}
+
+/**
+ * Convierte dimensiones introducidas con coma o punto decimal español ("3,15" -> 3.15).
+ */
+export function parseDecimalDimension(
+  value: string | number | undefined | null,
+  fallback: number
+): number {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+  }
+  const normalized = String(value).replace(',', '.').trim();
+  if (!normalized) return fallback;
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function buildDimensionsFromConfig(
+  vehicleConfig: any,
+  avoidTolls: boolean = false
+): VehicleDimensionsPayload {
+  const height = parseDecimalDimension(vehicleConfig?.height, 2.8);
+  const width = parseDecimalDimension(vehicleConfig?.width, 2.2);
+  const length = parseDecimalDimension(vehicleConfig?.length, 6.0);
+  const rawWeight = parseDecimalDimension(vehicleConfig?.weight, 3500);
+  // Si viene en kg (> 50), convertir a toneladas para Valhalla; si ya está en t, mantener
+  const weightTons = rawWeight > 50 ? Number((rawWeight / 1000).toFixed(2)) : rawWeight;
+  return {
+    height: Number(height.toFixed(2)),
+    width: Number(width.toFixed(2)),
+    length: Number(length.toFixed(2)),
+    weight: weightTons,
+    excludeTolls: Boolean(avoidTolls),
+  };
+}
+
 export interface MasterVehiclePersistence {
   version: 2;
   vehicleConfig: any;
   vehicleSetup?: any;
-  dimensions?: any;
+  dimensions?: VehicleDimensionsPayload | null;
   drivingPreferences: any;
   onboardingCompleted: boolean;
   profileCompleted: boolean;
@@ -67,11 +111,18 @@ export class VehiclePersistenceService {
       if (rawMaster) {
         const parsed = JSON.parse(rawMaster) as MasterVehiclePersistence;
         if (parsed && parsed.version === 2) {
+          const mergedConfig = { ...DEFAULT_MASTER_STATE.vehicleConfig, ...(parsed.vehicleConfig || {}) };
+          const mergedPrefs = { ...DEFAULT_MASTER_STATE.drivingPreferences, ...(parsed.drivingPreferences || {}) };
+          const resolvedDims =
+            parsed.dimensions && typeof parsed.dimensions === 'object'
+              ? parsed.dimensions
+              : buildDimensionsFromConfig(mergedConfig, Boolean(mergedPrefs.avoidTolls));
           return {
             ...DEFAULT_MASTER_STATE,
             ...parsed,
-            vehicleConfig: { ...DEFAULT_MASTER_STATE.vehicleConfig, ...(parsed.vehicleConfig || {}) },
-            drivingPreferences: { ...DEFAULT_MASTER_STATE.drivingPreferences, ...(parsed.drivingPreferences || {}) },
+            vehicleConfig: mergedConfig,
+            drivingPreferences: mergedPrefs,
+            dimensions: resolvedDims,
           };
         }
       }
@@ -87,11 +138,16 @@ export class VehiclePersistenceService {
       ]);
 
       const vehicleConfig = rawConfig ? JSON.parse(rawConfig) : DEFAULT_MASTER_STATE.vehicleConfig;
-      const vehicleSetup = rawSetup ? JSON.parse(rawSetup) : DEFAULT_MASTER_STATE.vehicleSetup;
-      const dimensions = rawDims ? JSON.parse(rawDims) : DEFAULT_MASTER_STATE.dimensions;
+      const parsedSetup = rawSetup && rawSetup !== 'null' ? JSON.parse(rawSetup) : null;
+      const vehicleSetup = parsedSetup && typeof parsedSetup === 'object' ? parsedSetup : DEFAULT_MASTER_STATE.vehicleSetup;
       const drivingPreferences = rawPrefs
         ? { ...DEFAULT_MASTER_STATE.drivingPreferences, ...JSON.parse(rawPrefs) }
         : DEFAULT_MASTER_STATE.drivingPreferences;
+      const parsedDims = rawDims && rawDims !== 'null' ? JSON.parse(rawDims) : null;
+      const dimensions =
+        parsedDims && typeof parsedDims === 'object'
+          ? parsedDims
+          : buildDimensionsFromConfig(vehicleConfig, Boolean(drivingPreferences.avoidTolls));
       const onboardingCompleted = rawOnboarded === 'true';
       const profileCompleted = rawProfileDone === 'true';
 
@@ -122,16 +178,27 @@ export class VehiclePersistenceService {
     try {
       const currentState = await this.loadMasterState();
 
+      const mergedConfig = partial.vehicleConfig !== undefined
+        ? (typeof partial.vehicleConfig === 'object' ? { ...currentState.vehicleConfig, ...partial.vehicleConfig } : partial.vehicleConfig)
+        : currentState.vehicleConfig;
+      const mergedPrefs = partial.drivingPreferences !== undefined
+        ? { ...currentState.drivingPreferences, ...partial.drivingPreferences }
+        : currentState.drivingPreferences;
+
+      const resolvedDimensions =
+        partial.dimensions !== undefined && partial.dimensions !== null
+          ? partial.dimensions
+          : partial.vehicleConfig !== undefined || !currentState.dimensions
+          ? buildDimensionsFromConfig(mergedConfig, Boolean(mergedPrefs?.avoidTolls))
+          : currentState.dimensions;
+
       const updatedState: MasterVehiclePersistence = {
         ...currentState,
         ...partial,
         version: 2,
-        vehicleConfig: partial.vehicleConfig !== undefined
-          ? (typeof partial.vehicleConfig === 'object' ? { ...currentState.vehicleConfig, ...partial.vehicleConfig } : partial.vehicleConfig)
-          : currentState.vehicleConfig,
-        drivingPreferences: partial.drivingPreferences !== undefined
-          ? { ...currentState.drivingPreferences, ...partial.drivingPreferences }
-          : currentState.drivingPreferences,
+        vehicleConfig: mergedConfig,
+        dimensions: resolvedDimensions,
+        drivingPreferences: mergedPrefs,
         lastUpdatedAt: new Date().toISOString(),
       };
 
@@ -146,12 +213,12 @@ export class VehiclePersistenceService {
           AsyncStorage.setItem(LEGACY_KEYS.VEHICLE_CONFIG, JSON.stringify(updatedState.vehicleConfig))
         );
       }
-      if (updatedState.vehicleSetup !== undefined) {
+      if (updatedState.vehicleSetup !== undefined && updatedState.vehicleSetup !== null) {
         syncTasks.push(
           AsyncStorage.setItem(LEGACY_KEYS.VEHICLE_SETUP, JSON.stringify(updatedState.vehicleSetup))
         );
       }
-      if (updatedState.dimensions !== undefined) {
+      if (updatedState.dimensions !== undefined && updatedState.dimensions !== null) {
         syncTasks.push(
           AsyncStorage.setItem(LEGACY_KEYS.VEHICLE_DIMENSIONS, JSON.stringify(updatedState.dimensions))
         );

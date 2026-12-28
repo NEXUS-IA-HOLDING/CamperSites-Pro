@@ -7,7 +7,6 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { supabase } from '../lib/supabase';
 import { Logger } from '../utils/logger';
 
 export type OccupancyLevel = 'plenty' | 'few' | 'full';
@@ -19,6 +18,7 @@ export interface LocationOccupancyData {
   confirmedCount: number;
   lastReportedTimestamp: number;
   lastReportedAgo: string;
+  isEstimated?: boolean;
 }
 
 const OCCUPANCY_STORAGE_KEY = '@camper_location_occupancy';
@@ -52,48 +52,38 @@ class LocationOccupancyServiceImpl {
     if (cached) {
       return {
         ...cached,
+        isEstimated: false,
         lastReportedAgo: this.formatTimeAgo(cached.lastReportedTimestamp),
       };
     }
 
-    // Generar estimación heurística realista según la hora del día
-    // Por la tarde/noche (19:00 - 23:00) las áreas suelen estar más llenas
+    // Estimación heurística transparente cuando aún no hay check-in comunitario local
     const hour = new Date().getHours();
     const hash = this.simpleHash(locationId);
     let level: OccupancyLevel = 'plenty';
-    let freeEstimate = '> 10 plazas';
+    let freeEstimate = 'Probable disponibilidad (estimado)';
 
     if (hour >= 18 && hour <= 23) {
       if (hash % 3 === 0) {
         level = 'full';
-        freeEstimate = 'Completo';
+        freeEstimate = 'Suele llenarse a esta hora (estimado)';
       } else if (hash % 2 === 0) {
         level = 'few';
-        freeEstimate = 'Quedan 2-4 plazas';
-      } else {
-        level = 'plenty';
-        freeEstimate = '5+ plazas libres';
+        freeEstimate = 'Pocas plazas habituales (estimado)';
       }
-    } else {
-      if (hash % 5 === 0) {
-        level = 'few';
-        freeEstimate = 'Quedan pocas plazas';
-      } else {
-        level = 'plenty';
-        freeEstimate = '> 15 plazas libres';
-      }
+    } else if (hash % 5 === 0) {
+      level = 'few';
+      freeEstimate = 'Disponibilidad media (estimado)';
     }
-
-    const minutesAgo = 10 + (hash % 50);
-    const simulatedTimestamp = Date.now() - minutesAgo * 60 * 1000;
 
     return {
       locationId,
       level,
       freeSpotsEstimate: freeEstimate,
-      confirmedCount: 3 + (hash % 12),
-      lastReportedTimestamp: simulatedTimestamp,
-      lastReportedAgo: this.formatTimeAgo(simulatedTimestamp),
+      confirmedCount: 0,
+      lastReportedTimestamp: 0,
+      lastReportedAgo: 'Estimación orientativa',
+      isEstimated: true,
     };
   }
 
@@ -112,6 +102,7 @@ class LocationOccupancyServiceImpl {
       confirmedCount: prev.confirmedCount + 1,
       lastReportedTimestamp: now,
       lastReportedAgo: 'hace un momento',
+      isEstimated: false,
     };
 
     this.localCache.set(locationId, updated);

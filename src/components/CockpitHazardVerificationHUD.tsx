@@ -23,6 +23,8 @@ import { AudioAlertService } from '../services/AudioAlertService';
 interface Props {
   alert: CommunityAlert | null;
   distanceMeters: number;
+  bottomOffset?: number;
+  voterLocation?: { latitude: number; longitude: number } | null;
   onDismiss: () => void;
   onVoted?: (alertId: string, vote: 'CONFIRM' | 'DENY') => void;
 }
@@ -30,17 +32,19 @@ interface Props {
 export const CockpitHazardVerificationHUD: React.FC<Props> = ({
   alert,
   distanceMeters,
+  bottomOffset = 96,
+  voterLocation,
   onDismiss,
   onVoted,
 }) => {
   const [feedback, setFeedback] = useState<string | null>(null);
-  const slideAnim = useRef(new Animated.Value(-120)).current;
-  const timeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const slideAnim = useRef(new Animated.Value(160)).current;
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (alert) {
       setFeedback(null);
-      // Animación de entrada
+      // Animación de entrada desde la parte inferior
       Animated.spring(slideAnim, {
         toValue: 0,
         tension: 60,
@@ -48,10 +52,15 @@ export const CockpitHazardVerificationHUD: React.FC<Props> = ({
         useNativeDriver: true,
       }).start();
 
-      // Alerta sonora sutil de cortesía
+      // Alerta sonora de seguridad
       try {
         Vibration.vibrate(60);
-        AudioAlertService.speak('Atención, aproximación a incidencia en vía. Por favor confirma si sigue presente.');
+        AudioAlertService.speak(
+          'Atención, aproximación a incidencia en vía. Por favor confirma si sigue presente.',
+          `hazard_verify_${alert.id}`,
+          15000,
+          'safety'
+        );
       } catch {}
 
       // Auto-descartar después de 14 segundos si no responde
@@ -69,7 +78,7 @@ export const CockpitHazardVerificationHUD: React.FC<Props> = ({
 
   const handleDismiss = () => {
     Animated.timing(slideAnim, {
-      toValue: -150,
+      toValue: 180,
       duration: 250,
       useNativeDriver: true,
     }).start(() => {
@@ -92,7 +101,9 @@ export const CockpitHazardVerificationHUD: React.FC<Props> = ({
         : '✕ Notificado como despejado. ¡Buen viaje! (+10 pts)'
     );
 
-    await voteAlert(alert.id, type, alert.latitude, alert.longitude, distanceMeters);
+    const voterLat = voterLocation?.latitude ?? alert.latitude;
+    const voterLng = voterLocation?.longitude ?? alert.longitude;
+    await voteAlert(alert.id, type, voterLat, voterLng, distanceMeters);
     onVoted?.(alert.id, type);
 
     setTimeout(() => {
@@ -113,6 +124,7 @@ export const CockpitHazardVerificationHUD: React.FC<Props> = ({
       style={[
         styles.container,
         {
+          bottom: bottomOffset,
           transform: [{ translateY: slideAnim }],
         },
       ]}>
@@ -186,9 +198,9 @@ export const CockpitHazardVerificationHUD: React.FC<Props> = ({
 const styles = StyleSheet.create({
   container: {
     position: 'absolute',
-    top: Platform.OS === 'ios' ? 52 : 44,
-    left: 12,
-    right: 12,
+    bottom: 96,
+    left: 14,
+    right: 14,
     zIndex: 99999,
   },
   card: {

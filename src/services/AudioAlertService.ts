@@ -13,6 +13,7 @@
  */
 
 import { Vibration, Platform, NativeModules } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AudioAlertMode } from '../types/assistant';
 import { Logger } from '../utils/logger';
 
@@ -59,7 +60,13 @@ interface AudioAlertOptions {
   radarType?: 'fixed' | 'section' | 'traffic_light' | 'mobile' | 'tunnel';
 }
 
-const CockpitTTSNative = NativeModules.CockpitTTS;
+const getCockpitTTS = () => {
+  try {
+    return NativeModules?.CockpitTTS ?? null;
+  } catch {
+    return null;
+  }
+};
 
 class AudioAlertServiceImpl {
   private lastAlertTimestamps: Map<string, number> = new Map();
@@ -68,6 +75,58 @@ class AudioAlertServiceImpl {
   private speechQueue: string[] = [];
   private isSpeaking: boolean = false;
   private voicePrefs: VoicePreferences = { ...DEFAULT_VOICE_PREFERENCES };
+  private missingTtsLogged: boolean = false;
+
+  constructor() {
+    this.hydratePreferences().catch(() => {});
+  }
+
+  /**
+   * Hidrata preferencias de voz y modo de audio guardadas en AsyncStorage al iniciar.
+   */
+  public async hydratePreferences(): Promise<void> {
+    try {
+      const [rawVoice, rawDriving] = await Promise.all([
+        AsyncStorage.getItem('@camper_voice_preferences'),
+        AsyncStorage.getItem('@camper_driving_preferences'),
+      ]);
+
+      if (rawDriving) {
+        const parsedDriving = JSON.parse(rawDriving);
+        if (parsedDriving?.soundEnabled === false) {
+          this.setAudioMode('silent_visual');
+        } else if (parsedDriving?.audioMode) {
+          this.setAudioMode(parsedDriving.audioMode);
+        }
+      }
+
+      if (rawVoice) {
+        const parsedVoice = JSON.parse(rawVoice);
+        if (parsedVoice && typeof parsedVoice === 'object') {
+          this.setVoicePreferences(parsedVoice);
+        }
+      }
+    } catch (e) {
+      Logger.warn('AudioAlertService', 'No se pudieron hidratar las preferencias de voz', e);
+    }
+  }
+
+  /**
+   * Indica si existe un motor de síntesis de voz disponible en la plataforma actual.
+   */
+  public isNativeVoiceAvailable(): boolean {
+    if (getCockpitTTS() && typeof getCockpitTTS()?.speak === 'function') {
+      return true;
+    }
+    const ttsNative = NativeModules?.TextToSpeech;
+    if (ttsNative && typeof ttsNative.speak === 'function') {
+      return true;
+    }
+    const globalScope = global as any;
+    const synth = globalScope.speechSynthesis || (globalScope.window && globalScope.window.speechSynthesis);
+    const Utterance = globalScope.SpeechSynthesisUtterance || (globalScope.window && globalScope.window.SpeechSynthesisUtterance);
+    return Boolean(synth && Utterance);
+  }
 
   /**
    * Configura las preferencias granulares de notificación de voz
@@ -128,7 +187,8 @@ class AudioAlertServiceImpl {
     if (this.isMuted || !this.voicePrefs.announceSpeedLimit || this.voicePrefs.level === 'mute') return;
 
     Logger.info('AudioAlertService', `Aviso sonoro: Exceso de velocidad (${Math.round(currentSpeed)} en zona de ${speedLimit})`);
-    this.speakText(`Atención: límite de velocidad de ${speedLimit} kilómetros por hora superado.`);
+    const isSevereOverspeed = currentSpeed - speedLimit >= 15;
+    this.speakText(`Atención: límite de velocidad de ${speedLimit} kilómetros por hora superado.`, isSevereOverspeed);
   }
 
   /**
@@ -191,7 +251,7 @@ class AudioAlertServiceImpl {
     if (this.isMuted || !this.voicePrefs.announceClearanceDanger || this.voicePrefs.level === 'mute') return;
 
     Logger.warn('AudioAlertService', `PELIGRO DE GÁLIBO: Puente ${maxAllowedHeight}m, vehículo ${vehicleHeight}m`);
-    this.speakText(`¡Peligro! Altura del paso inferior de ${maxAllowedHeight.toFixed(2)} metros incompatible con tu vehículo.`);
+    this.speakText(`¡Peligro! Altura del paso inferior de ${maxAllowedHeight.toFixed(2)} metros incompatible con tu vehículo.`, true);
   }
 
   /**
@@ -232,13 +292,23 @@ class AudioAlertServiceImpl {
   }
 
   /**
+   * 8. Prueba de voz en Cabina (usa categoría 'safety' para no quedar bloqueada por UI mute)
+   */
+  public playTestVoice(
+    message: string = 'Sistema de voz Cockpit CamperSites Pro verificado. Radar fijo a quinientos metros, límite noventa. Conducción asistida activa.'
+  ) {
+    this.speak(message, undefined, 0, 'safety', false);
+  }
+
+  /**
    * Locución directa para navegación Turn-by-Turn o avisos personalizados
    */
   public speak(
     message: string,
     cooldownKey?: string,
     cooldownMs: number = 5000,
-    category: 'ui' | 'safety' | 'nav' = 'ui'
+    category: 'ui' | 'safety' | 'nav' = 'ui',
+    urgent: boolean = false
   ) {
     if (this.isMuted || this.voicePrefs.level === 'mute') return;
     if (category === 'ui' && !this.voicePrefs.announceUiFeedback) return;
@@ -247,29 +317,55 @@ class AudioAlertServiceImpl {
 
     if (cooldownKey && !this.shouldPlayAlert(cooldownKey, cooldownMs)) return;
     Logger.info('AudioAlertService', `Locución Cockpit (${category}): "${message}"`);
-    this.speakText(message);
+    this.speakText(message, urgent);
   }
 
   /**
-   * Emite síntesis de voz nativa (Android CockpitTTS) o Web SpeechSynthesis fallback
+   * Emite síntesis de voz nativa (Android CockpitTTS, iOS puente TTS o Web SpeechSynthesis)
    */
-  private speakText(message: string) {
+  private speakText(message: string, urgent: boolean = false) {
     try {
       // 1. Android Native TTS Module (zero latencia, alta fidelidad en español de España)
-      if (CockpitTTSNative && typeof CockpitTTSNative.speak === 'function') {
-        CockpitTTSNative.speak(message);
+      const cockpitTTS = getCockpitTTS();
+      if (cockpitTTS && typeof cockpitTTS.speak === 'function') {
+        const result = cockpitTTS.speak(message, Boolean(urgent));
+        if (result && typeof result.catch === 'function') {
+          result.catch(() => {});
+        }
         return;
       }
 
-      // 2. Fallback Web / Hybrid SpeechSynthesis
+      // 2. Puente nativo opcional (ej. TextToSpeech en iOS si está enlazado)
+      const ttsNative = NativeModules?.TextToSpeech;
+      if (ttsNative && typeof ttsNative.speak === 'function') {
+        if (urgent && typeof ttsNative.stop === 'function') {
+          ttsNative.stop();
+        }
+        ttsNative.speak(message, { iosVoiceId: undefined, rate: 0.52 });
+        return;
+      }
+
+      // 3. Fallback Web / Hybrid SpeechSynthesis
       const globalScope = global as any;
       const synth = globalScope.speechSynthesis || (globalScope.window && globalScope.window.speechSynthesis);
       const Utterance = globalScope.SpeechSynthesisUtterance || (globalScope.window && globalScope.window.SpeechSynthesisUtterance);
       if (synth && Utterance) {
+        if (urgent && typeof synth.cancel === 'function') {
+          synth.cancel();
+        }
         const utterance = new Utterance(message);
         utterance.lang = 'es-ES';
         utterance.rate = 1.05;
         synth.speak(utterance);
+        return;
+      }
+
+      if (!this.missingTtsLogged) {
+        this.missingTtsLogged = true;
+        Logger.warn('AudioAlertService', `Motor TTS no disponible en ${Platform.OS}; manteniendo feedback visual/háptico.`);
+      }
+      if (urgent) {
+        this.triggerHapticFeedback([0, 140, 80, 140]);
       }
     } catch (e) {
       Logger.error('AudioAlertService', 'Error al sintetizar voz de cabina', e);

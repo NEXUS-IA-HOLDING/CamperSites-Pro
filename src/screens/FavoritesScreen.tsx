@@ -21,6 +21,7 @@ import {
   Linking,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Geolocation from 'react-native-geolocation-service';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
@@ -54,7 +55,7 @@ const LOCATION_CATEGORIES = [
   { id: 'CAMPING', label: 'Camping / Área Camper', icon: 'tent', color: '#10B981' },
   { id: 'PARKING_PERMITIDO', label: 'Pernocta / Parking Libre', icon: 'parking', color: '#38BDF8' },
   { id: 'RUTA_MOTO_MONTE', label: 'Ruta Moto / Puerto / Monte', icon: 'motorbike', color: '#F97316' },
-  { id: 'PISTA_4X4', label: 'Pista 4x4 / Off-Road', icon: 'jeep', color: '#84CC16' },
+  { id: 'PISTA_4X4', label: 'Pista 4x4 / Off-Road', icon: 'jeepney', color: '#84CC16' },
   { id: 'MIRADOR', label: 'Mirador / Naturaleza', icon: 'image-filter-hdr', color: '#A855F7' },
   { id: 'AREA_SERVICIOS', label: 'Agua / Vaciado / GLP', icon: 'water-pump', color: '#818CF8' },
   { id: 'PUNTO_SOS', label: 'Refugio / Punto SOS', icon: 'lifebuoy', color: '#EF4444' },
@@ -121,9 +122,9 @@ const getCategoryIcon = (category: string) => {
     case 'CAMPING': return 'tent';
     case 'PARKING_PERMITIDO': return 'parking';
     case 'RUTA_MOTO_MONTE': return 'motorbike';
-    case 'PISTA_4X4': return 'jeep';
+    case 'PISTA_4X4': return 'jeepney';
     case 'MIRADOR': return 'image-filter-hdr';
-    case 'AREA_DESCANSO': return 'bench';
+    case 'AREA_DESCANSO': return 'table-picnic';
     case 'AREA_SERVICIOS': return 'water-pump';
     case 'PUNTO_SOS': return 'lifebuoy';
     case 'PUNTO_PERSONALIZADO':
@@ -150,6 +151,7 @@ const getCategoryColor = (category: string) => {
 
 export default function FavoritesScreen() {
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const [favorites, setFavorites] = useState<Location[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -633,7 +635,7 @@ export default function FavoritesScreen() {
       />
 
       {/* Header Superior con Botones de Añadir y Borrar */}
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 24) }]}>
         <View style={styles.headerTopBar}>
           <View style={styles.headerTitleRow}>
             <Text style={styles.headerTitle}>Favoritos y Rutas</Text>
@@ -735,7 +737,9 @@ export default function FavoritesScreen() {
 
       {/* Contenido Principal según Pestaña */}
       {viewMode === 'folders' ? (
-        <AdvancedFavorites />
+        <View style={{ flex: 1, paddingBottom: insets.bottom + 88 }}>
+          <AdvancedFavorites />
+        </View>
       ) : viewMode === 'history' ? (
         <View style={{ flex: 1 }}>
           {/* Barra de Estado de Configuración de Historial */}
@@ -778,7 +782,7 @@ export default function FavoritesScreen() {
               <TouchableOpacity
                 style={styles.goExploreBtn}
                 onPress={() => navigation.navigate('Mapa' as never)}>
-                <Icon name="map-Search" size={18} color="#FFFFFF" />
+                <Icon name="map-search" size={18} color="#FFFFFF" />
                 <Text style={styles.goExploreBtnText}>Ir al Mapa e Iniciar Ruta</Text>
               </TouchableOpacity>
             </View>
@@ -787,7 +791,7 @@ export default function FavoritesScreen() {
               data={filteredHistory}
               renderItem={renderHistoryCard}
               keyExtractor={item => item.id}
-              contentContainerStyle={styles.list}
+              contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 108 }]}
               showsVerticalScrollIndicator={false}
             />
           )}
@@ -800,7 +804,7 @@ export default function FavoritesScreen() {
         <FlatList
           data={CURATED_RECOMMENDED_SPOTS}
           keyExtractor={item => item.id}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 108 }]}
           showsVerticalScrollIndicator={false}
           ListHeaderComponent={
             <View style={styles.emptyHeaderBanner}>
@@ -864,7 +868,7 @@ export default function FavoritesScreen() {
           data={filteredFavorites}
           renderItem={renderFavoriteCard}
           keyExtractor={item => item.id}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 108 }]}
           showsVerticalScrollIndicator={false}
         />
       )}

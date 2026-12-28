@@ -11,6 +11,7 @@ class CockpitTTSModule(reactContext: ReactApplicationContext) : ReactContextBase
     private var tts: TextToSpeech? = null
     private var isReady = false
     private var pendingSpeech: String? = null
+    private var pendingUrgent: Boolean = false
 
     init {
         tts = TextToSpeech(reactContext, this)
@@ -31,19 +32,23 @@ class CockpitTTSModule(reactContext: ReactApplicationContext) : ReactContextBase
             isReady = true
 
             pendingSpeech?.let { text ->
-                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "cockpit_init_utterance")
+                val queueMode = if (pendingUrgent) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                tts?.speak(text, queueMode, null, "cockpit_init_utterance")
                 pendingSpeech = null
+                pendingUrgent = false
             }
         }
     }
 
     @ReactMethod
-    fun speak(text: String, promise: Promise?) {
+    fun speak(text: String, urgent: Boolean = false, promise: Promise?) {
+        val queueMode = if (urgent) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         if (tts != null && isReady) {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "cockpit_utterance_${System.currentTimeMillis()}")
+            tts?.speak(text, queueMode, null, "cockpit_utterance_${System.currentTimeMillis()}")
             promise?.resolve(true)
         } else {
             pendingSpeech = text
+            pendingUrgent = urgent
             promise?.resolve(false)
         }
     }
@@ -52,6 +57,7 @@ class CockpitTTSModule(reactContext: ReactApplicationContext) : ReactContextBase
     fun stop(promise: Promise?) {
         tts?.stop()
         pendingSpeech = null
+        pendingUrgent = false
         promise?.resolve(true)
     }
 

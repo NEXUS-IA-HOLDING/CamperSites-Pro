@@ -4,7 +4,7 @@
  * selector interactivo de rutas y cálculo de conducción 3D segura.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   StyleSheet,
   View,
@@ -17,9 +17,12 @@ import {
   Linking,
   TextInput,
   ActivityIndicator,
+  Animated,
+  PanResponder,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   locationOccupancyService,
   LocationOccupancyData,
@@ -59,7 +62,7 @@ const ALL_MODIFIABLE_SERVICES: ServiceDefinition[] = [
   { key: 'safe', label: 'Zona Segura', icon: 'shield-lock-outline', color: '#10B981' },
   { key: 'free', label: 'Gratis / Bajo Coste', icon: 'cash-multiple', color: '#34D399' },
   { key: 'wifi', label: 'WiFi / 5G', icon: 'wifi', color: '#60A5FA' },
-  { key: 'offroad', label: 'Apto 4x4 / Moto', icon: 'Jeepney', color: '#FB923C' },
+  { key: 'offroad', label: 'Apto 4x4 / Moto', icon: 'jeepney', color: '#FB923C' },
 ];
 
 interface LocationItem {
@@ -105,6 +108,7 @@ export const CockpitLocationDetailSheet: React.FC<CockpitLocationDetailSheetProp
   onStartDirectNavigation,
   onStartSimulation3D,
 }) => {
+  const insets = useSafeAreaInsets();
   const [occupancy, setOccupancy] = useState<LocationOccupancyData | null>(null);
   const [isFavorite, setIsFavorite] = useState(false);
   const [weather, setWeather] = useState<CamperWeatherReport | null>(null);
@@ -117,6 +121,47 @@ export const CockpitLocationDetailSheet: React.FC<CockpitLocationDetailSheetProp
   const [customNote, setCustomNote] = useState('');
   const [activeServices, setActiveServices] = useState<Record<string, boolean>>({});
   const [savedNotice, setSavedNotice] = useState(false);
+
+  const sheetDragY = useRef(new Animated.Value(0)).current;
+  const isExpandedRef = useRef(isExpanded);
+  isExpandedRef.current = isExpanded;
+  const onCollapseRef = useRef(onCollapseToStandard);
+  onCollapseRef.current = onCollapseToStandard;
+  const onMinimizeRef = useRef(onMinimizeToBar);
+  onMinimizeRef.current = onMinimizeToBar;
+
+  const sheetPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: (_evt, gesture) => Math.abs(gesture.dy) > 4,
+        onPanResponderMove: (_evt, gesture) => {
+          const clamped = Math.max(-100, Math.min(240, gesture.dy));
+          sheetDragY.setValue(clamped);
+        },
+        onPanResponderRelease: (_evt, gesture) => {
+          Animated.spring(sheetDragY, {
+            toValue: 0,
+            useNativeDriver: true,
+            tension: 75,
+            friction: 11,
+          }).start();
+
+          if (gesture.dy > 45 || gesture.vy > 0.6) {
+            if (isExpandedRef.current) {
+              setIsExpanded(false);
+            } else if (onMinimizeRef.current) {
+              onMinimizeRef.current();
+            } else if (onCollapseRef.current) {
+              onCollapseRef.current();
+            }
+          } else if (gesture.dy < -45 || gesture.vy < -0.6) {
+            setIsExpanded(true);
+          }
+        },
+      }),
+    [sheetDragY]
+  );
 
   const effectiveVehicleHeight = vehicleHeight || 2.80;
   const spotClearanceHazard = location
@@ -301,37 +346,47 @@ export const CockpitLocationDetailSheet: React.FC<CockpitLocationDetailSheetProp
   const hasRoutes = Array.isArray(routes) && routes.length > 0;
 
   return (
-    <View style={[styles.sheetContainer, isExpanded && styles.sheetContainerExpanded]}>
-      {/* Barra superior de arrastre / expansión */}
-      <TouchableOpacity
-        style={styles.dragHandleContainer}
-        activeOpacity={0.7}
-        onPress={() => {
-          if (isExpanded) {
-            setIsExpanded(false);
-          } else if (onCollapseToStandard) {
-            onCollapseToStandard();
-          } else {
-            setIsExpanded(!isExpanded);
-          }
-        }}>
-        <View style={styles.dragHandle} />
-        <View style={styles.expandHintRow}>
-          <Icon
-            name={isExpanded ? 'chevron-down' : 'chevron-up'}
-            size={16}
-            color="#38BDF8"
-            style={{ marginRight: 4 }}
-          />
-          <Text style={styles.expandHintText}>
-            {isExpanded
-              ? 'Contraer panel táctico'
-              : onCollapseToStandard
-              ? 'Toca para contraer a resumen o desliza'
-              : 'Toca aquí o en el título para ampliar y modificar servicios / rutas'}
-          </Text>
-        </View>
-      </TouchableOpacity>
+    <Animated.View
+      style={[
+        styles.sheetContainer,
+        {
+          bottom: Math.max(insets.bottom, 12) + 6,
+          transform: [{ translateY: sheetDragY }],
+        },
+        isExpanded && styles.sheetContainerExpanded,
+      ]}>
+      {/* Barra superior de arrastre / expansión / minimizado */}
+      <View {...sheetPanResponder.panHandlers}>
+        <TouchableOpacity
+          style={styles.dragHandleContainer}
+          activeOpacity={0.7}
+          onPress={() => {
+            if (isExpanded) {
+              setIsExpanded(false);
+            } else if (onMinimizeToBar) {
+              onMinimizeToBar();
+            } else if (onCollapseToStandard) {
+              onCollapseToStandard();
+            } else {
+              setIsExpanded(!isExpanded);
+            }
+          }}>
+          <View style={styles.dragHandle} />
+          <View style={styles.expandHintRow}>
+            <Icon
+              name={isExpanded ? 'chevron-down' : 'chevron-up'}
+              size={16}
+              color="#38BDF8"
+              style={{ marginRight: 4 }}
+            />
+            <Text style={styles.expandHintText}>
+              {isExpanded
+                ? 'Desliza abajo para contraer o minimizar'
+                : 'Desliza arriba para ampliar o abajo para minimizar'}
+            </Text>
+          </View>
+        </TouchableOpacity>
+      </View>
 
       {/* Cabecera con Categoría, Botón Modificar y Acciones */}
       <View style={styles.headerRow}>
@@ -407,7 +462,15 @@ export const CockpitLocationDetailSheet: React.FC<CockpitLocationDetailSheetProp
             <Icon name="google-maps" size={18} color="#38BDF8" />
           </TouchableOpacity>
 
-          {onCollapseToStandard && (
+          {onMinimizeToBar ? (
+            <TouchableOpacity
+              onPress={onMinimizeToBar}
+              style={styles.actionIconBtn}
+              accessibilityLabel="Minimizar barra flotante"
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Icon name="chevron-double-down" size={20} color="#38BDF8" />
+            </TouchableOpacity>
+          ) : onCollapseToStandard ? (
             <TouchableOpacity
               onPress={onCollapseToStandard}
               style={styles.actionIconBtn}
@@ -415,7 +478,7 @@ export const CockpitLocationDetailSheet: React.FC<CockpitLocationDetailSheetProp
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               <Icon name="chevron-down" size={22} color="#38BDF8" />
             </TouchableOpacity>
-          )}
+          ) : null}
 
           <TouchableOpacity
             onPress={onClose}
@@ -795,7 +858,7 @@ export const CockpitLocationDetailSheet: React.FC<CockpitLocationDetailSheetProp
                   isExpanded && styles.servicePillExpandedItem,
                 ]}>
                 <Icon
-                  name={srv.icon === 'Jeepney' ? 'car-4x4' : srv.icon}
+                  name={srv.icon}
                   size={14}
                   color={isActive ? srv.color : '#64748B'}
                 />
@@ -942,7 +1005,7 @@ export const CockpitLocationDetailSheet: React.FC<CockpitLocationDetailSheetProp
           <Text style={styles.reviewsBtnText}>⭐ Reseñas</Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </Animated.View>
   );
 };
 

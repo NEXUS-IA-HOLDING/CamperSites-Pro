@@ -49,14 +49,19 @@ export const FuelPriceComparatorModal: React.FC<Props> = ({
 
   const loadStations = async () => {
     setLoading(true);
-    const data = await FuelPriceService.getNearbyFuelStations(
-      userLatitude,
-      userLongitude,
-      fuelType,
-      radiusKm
-    );
-    setStations(data);
-    setLoading(false);
+    try {
+      const data = await FuelPriceService.getNearbyFuelStations(
+        userLatitude,
+        userLongitude,
+        fuelType,
+        radiusKm
+      );
+      setStations(Array.isArray(data) ? data : []);
+    } catch {
+      setStations([]);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const bestStation = stations.find(s => s.isCheapest);

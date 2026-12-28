@@ -32,14 +32,26 @@ import { Logger } from '../utils/logger';
 
 interface Props {
   visible: boolean;
+  initialTab?: 'catalogo' | 'autodoc' | 'amazon';
   onClose: () => void;
   onVehicleSaved?: (setup: UserVehicleSetup) => void;
 }
 
 type ModalTab = 'catalogo' | 'ajustes' | 'recambios' | 'gadgets';
 
-export const VehicleCatalogModal: React.FC<Props> = ({ visible, onClose, onVehicleSaved }) => {
-  const [activeTab, setActiveTab] = useState<ModalTab>('catalogo');
+const mapInitialTab = (tab?: 'catalogo' | 'autodoc' | 'amazon'): ModalTab => {
+  if (tab === 'autodoc') return 'recambios';
+  if (tab === 'amazon') return 'gadgets';
+  return 'catalogo';
+};
+
+export const VehicleCatalogModal: React.FC<Props> = ({
+  visible,
+  initialTab = 'catalogo',
+  onClose,
+  onVehicleSaved,
+}) => {
+  const [activeTab, setActiveTab] = useState<ModalTab>(() => mapInitialTab(initialTab));
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<VehicleCategoryType | 'ALL'>('ALL');
@@ -73,9 +85,10 @@ export const VehicleCatalogModal: React.FC<Props> = ({ visible, onClose, onVehic
 
   useEffect(() => {
     if (visible) {
+      setActiveTab(mapInitialTab(initialTab));
       loadInitialData();
     }
-  }, [visible]);
+  }, [visible, initialTab]);
 
   const loadInitialData = async () => {
     const saved = await vehicleCatalogService.loadUserVehicleSetup();
@@ -144,13 +157,14 @@ export const VehicleCatalogModal: React.FC<Props> = ({ visible, onClose, onVehic
     try {
       const saved = await vehicleCatalogService.saveUserVehicleSetup(currentSetup);
 
-      // Sincronizar de inmediato con el motor de rutas Valhalla
+      // Sincronizar de inmediato con el motor de rutas Valhalla preservando excludeTolls
+      const existingDims = await CamperValhallaRoutingService.getVehicleDimensions();
       await CamperValhallaRoutingService.saveVehicleDimensions({
         height: saved.height,
         width: saved.width,
         length: saved.length,
         weight: saved.weight,
-        excludeTolls: false,
+        excludeTolls: existingDims.excludeTolls ?? false,
       });
 
       Alert.alert(
@@ -170,17 +184,11 @@ export const VehicleCatalogModal: React.FC<Props> = ({ visible, onClose, onVehic
     }
   };
 
-  const handleOpenAffiliateLink = async (url: string, title: string) => {
-    try {
-      const can = await Linking.canOpenURL(url);
-      if (can) {
-        await Linking.openURL(url);
-      } else {
-        Alert.alert('Enlace', `Abriendo enlace de ${title}...`);
-      }
-    } catch (e) {
+  const handleOpenAffiliateLink = (url: string, title: string) => {
+    Linking.openURL(url).catch((e) => {
       Logger.error('VehicleCatalogModal', 'Error abriendo enlace', e);
-    }
+      Alert.alert('Enlace no disponible', `No se pudo abrir el enlace de ${title}.`);
+    });
   };
 
   const filteredModels = vehicleCatalogService
@@ -204,7 +212,7 @@ export const VehicleCatalogModal: React.FC<Props> = ({ visible, onClose, onVehic
   ];
 
   return (
-    <Modal visible={visible} animationType="slide" transparent={true}>
+    <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View style={styles.container}>
           {/* Cabecera */}
@@ -608,7 +616,7 @@ export const VehicleCatalogModal: React.FC<Props> = ({ visible, onClose, onVehic
                     <TouchableOpacity
                       style={styles.buyBtnAmazon}
                       onPress={() => handleOpenAffiliateLink(gad.searchUrl, gad.name)}>
-                      <Icon name="amazon" size={16} color="#FFFFFF" style={{ marginRight: 4 }} />
+                      <Icon name="shopping" size={16} color="#FFFFFF" style={{ marginRight: 4 }} />
                       <Text style={styles.buyBtnText}>Ver en Amazon</Text>
                     </TouchableOpacity>
                   </View>

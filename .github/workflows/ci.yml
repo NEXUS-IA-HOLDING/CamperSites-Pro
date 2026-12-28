@@ -1,0 +1,36 @@
+name: CamperSites Pro Strict CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  quality-and-architecture:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: TypeScript typecheck (strict LSP check)
+        run: npm run typecheck
+
+      - name: ESLint strict code check
+        run: npm run lint
+
+      - name: Architecture & ADR fitness tests
+        run: npm run test:arch
+
+      - name: Full unit & E2E test suite
+        run: npm test

@@ -153,10 +153,14 @@ export default function ReportAlertButton({
     alertType: AlertType;
     alertLabel: string;
     countdown: number;
-    alertId?: string;
   } | null>(null);
 
-  const countdownTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const countdownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingReportRef = useRef<{
+    item: AlertOptionItem;
+    latitude: number;
+    longitude: number;
+  } | null>(null);
 
   useEffect(() => {
     if (isEmbedded) {
@@ -164,14 +168,47 @@ export default function ReportAlertButton({
     }
   }, [isOpenExternal, isEmbedded]);
 
-  // Manejo del contador regresivo para deshacer alerta (3 segundos)
+  const commitPendingReport = async () => {
+    const pending = pendingReportRef.current;
+    pendingReportRef.current = null;
+    if (!pending) return;
+
+    setSending(true);
+    try {
+      logSecurityEvent('quick_driver_alert', {
+        type: pending.item.type,
+        lat: pending.latitude,
+        lon: pending.longitude,
+        radiusMeters: 100,
+      });
+
+      const result = await createAlert({
+        alertType: pending.item.type,
+        latitude: pending.latitude,
+        longitude: pending.longitude,
+        description: `Reportado por conductor en ruta (Margen 100m)`,
+        severity: ALERT_CONFIG[pending.item.type]?.defaultSeverity || 'MEDIA',
+      });
+
+      if (result.success) {
+        onAlertCreated?.();
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // Manejo del contador regresivo (3.5s) antes de enviar realmente la alerta
   useEffect(() => {
-    if (undoToast && undoToast.countdown > 0) {
+    if (!undoToast) return;
+    if (undoToast.countdown > 0) {
+      const stepMs = undoToast.countdown === 4 ? 500 : 1000;
       countdownTimerRef.current = setTimeout(() => {
         setUndoToast(prev => (prev ? { ...prev, countdown: prev.countdown - 1 } : null));
-      }, 1000);
-    } else if (undoToast && undoToast.countdown === 0) {
+      }, stepMs);
+    } else if (undoToast.countdown === 0) {
       setUndoToast(null);
+      commitPendingReport();
     }
     return () => {
       if (countdownTimerRef.current) clearTimeout(countdownTimerRef.current);
@@ -229,42 +266,25 @@ export default function ReportAlertButton({
     // Cerrar inmediatamente el modal para evitar distracciones en marcha
     handleCloseModal();
 
-    // Activar toast flotante con margen de 100m
+    // Diferir el envío real 3.5 segundos para que "Deshacer" cancele antes de publicar
+    pendingReportRef.current = {
+      item,
+      latitude: userLatitude,
+      longitude: userLongitude,
+    };
+
     setUndoToast({
       visible: true,
       alertType: item.type,
       alertLabel: item.label,
-      countdown: 3,
+      countdown: 4, // 500ms + 3 * 1000ms = 3.5s
     });
-
-    setSending(true);
-    logSecurityEvent('quick_driver_alert', {
-      type: item.type,
-      lat: userLatitude,
-      lon: userLongitude,
-      radiusMeters: 100,
-    });
-
-    const result = await createAlert({
-      alertType: item.type,
-      latitude: userLatitude,
-      longitude: userLongitude,
-      description: `Reportado por conductor en ruta (Margen 100m)`,
-      severity: ALERT_CONFIG[item.type]?.defaultSeverity || 'MEDIA',
-    });
-
-    setSending(false);
-
-    if (result.success && result.alert) {
-      setUndoToast(prev => (prev ? { ...prev, alertId: result.alert?.id } : null));
-      onAlertCreated?.();
-    }
   };
 
   const handleUndo = () => {
     if (countdownTimerRef.current) clearTimeout(countdownTimerRef.current);
+    pendingReportRef.current = null;
     setUndoToast(null);
-    Alert.alert('Reporte Cancelado', 'La alerta ha sido cancelada.');
   };
 
   return (
@@ -296,7 +316,7 @@ export default function ReportAlertButton({
             <View style={styles.sheetHeader}>
               <View style={styles.sheetHandle} />
               <View style={styles.titleRow}>
-                <Icon name="car-defroster" size={20} color="#F59E0B" />
+                <Icon name="car-defrost-front" size={20} color="#F59E0B" />
                 <Text style={styles.sheetTitle}>Reporte Rápido al Conducir</Text>
               </View>
 
@@ -352,10 +372,10 @@ export default function ReportAlertButton({
             </View>
             <View style={styles.undoTextBox}>
               <Text style={styles.undoTitle}>
-                {undoToast.alertLabel} reportado (radio 100m)
+                {undoToast.alertLabel} (radio 100m)
               </Text>
               <Text style={styles.undoSubtitle}>
-                Avisando a conductores cercanos...
+                Enviando a conductores cercanos...
               </Text>
             </View>
             <TouchableOpacity style={styles.undoButton} onPress={handleUndo}>
@@ -503,7 +523,7 @@ const styles = StyleSheet.create({
   // Toast no bloqueante
   undoToastContainer: {
     position: 'absolute',
-    bottom: 24,
+    bottom: 100,
     left: 16,
     right: 16,
     zIndex: 9999,

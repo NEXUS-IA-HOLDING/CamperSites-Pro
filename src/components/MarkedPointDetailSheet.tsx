@@ -9,7 +9,7 @@
  * 4. Ver alertas de viento, toldo y clima en ese punto exacto
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   StyleSheet,
   View,
@@ -23,6 +23,9 @@ import {
   Modal,
   Clipboard,
   Alert,
+  Animated,
+  PanResponder,
+  Dimensions,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { camperWeatherService, CamperWeatherReport } from '../services/CamperWeatherService';
@@ -86,7 +89,71 @@ export const MarkedPointDetailSheet: React.FC<MarkedPointDetailSheetProps> = ({
   const [customNameInput, setCustomNameInput] = useState(point.name);
   const [copiedGps, setCopiedGps] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState(point.category || 'PUNTO_PERSONALIZADO');
-  const [isExpanded, setIsExpanded] = useState(true);
+  const [isMinimized, setIsMinimized] = useState(false);
+  const sheetDragY = useRef(new Animated.Value(0)).current;
+  const minimizedOffsetY = useRef(0);
+  const isMinimizedRef = useRef(false);
+  isMinimizedRef.current = isMinimized;
+
+  const sheetPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: (_evt, gesture) => Math.abs(gesture.dy) > 4,
+        onPanResponderMove: (_evt, gesture) => {
+          const maxLift = Math.round(Dimensions.get('window').height * 0.56);
+          if (isMinimizedRef.current) {
+            const clamped = Math.max(-maxLift, Math.min(20, minimizedOffsetY.current + gesture.dy));
+            sheetDragY.setValue(clamped);
+          } else {
+            const clamped = Math.max(-80, Math.min(220, gesture.dy));
+            sheetDragY.setValue(clamped);
+          }
+        },
+        onPanResponderRelease: (_evt, gesture) => {
+          const maxLift = Math.round(Dimensions.get('window').height * 0.56);
+          if (isMinimizedRef.current) {
+            if (gesture.vy < -0.9 && minimizedOffsetY.current > -30) {
+              minimizedOffsetY.current = 0;
+              setIsMinimized(false);
+              Animated.spring(sheetDragY, {
+                toValue: 0,
+                useNativeDriver: true,
+                tension: 70,
+                friction: 11,
+              }).start();
+            } else {
+              const clamped = Math.max(-maxLift, Math.min(0, minimizedOffsetY.current + gesture.dy));
+              minimizedOffsetY.current = clamped;
+              Animated.spring(sheetDragY, {
+                toValue: clamped,
+                useNativeDriver: true,
+                tension: 80,
+                friction: 12,
+              }).start();
+            }
+          } else if (gesture.dy > 45 || gesture.vy > 0.6) {
+            minimizedOffsetY.current = 0;
+            sheetDragY.setValue(0);
+            setIsMinimized(true);
+          } else {
+            Animated.spring(sheetDragY, {
+              toValue: 0,
+              useNativeDriver: true,
+              tension: 75,
+              friction: 11,
+            }).start();
+          }
+        },
+      }),
+    [sheetDragY]
+  );
+
+  useEffect(() => {
+    setIsMinimized(false);
+    minimizedOffsetY.current = 0;
+    sheetDragY.setValue(0);
+  }, [point.id, sheetDragY]);
 
   const effectiveVehicleHeight = vehicleHeight || 2.80;
   const spotClearanceHazard: ClearanceHazard | null = point
@@ -154,11 +221,68 @@ export const MarkedPointDetailSheet: React.FC<MarkedPointDetailSheetProps> = ({
   };
 
   return (
-    <View style={styles.sheetContainer}>
-      {/* Indicador de arrastre superior */}
-      <View style={styles.dragHandleContainer}>
+    <Animated.View
+      style={[
+        styles.sheetContainer,
+        { transform: [{ translateY: sheetDragY }] },
+        isMinimized && styles.sheetContainerMinimized,
+      ]}>
+      {/* Indicador táctil de arrastre superior: desliza para mover o minimizar */}
+      <View
+        style={styles.dragHandleContainer}
+        {...sheetPanResponder.panHandlers}>
         <View style={styles.dragHandle} />
+        {isMinimized && (
+          <Text style={styles.dragHintMini}>Arrastra para mover · Toca para abrir</Text>
+        )}
       </View>
+
+      {isMinimized ? (
+        <View style={styles.minimizedRow}>
+          <TouchableOpacity
+            style={styles.minimizedInfoTouch}
+            activeOpacity={0.85}
+            onPress={() => {
+              minimizedOffsetY.current = 0;
+              sheetDragY.setValue(0);
+              setIsMinimized(false);
+            }}>
+            <Icon name="crosshairs-gps" size={18} color="#F59E0B" style={{ marginRight: 8 }} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.minimizedTitle} numberOfLines={1}>{point.name}</Text>
+              <Text style={styles.minimizedSub} numberOfLines={1}>
+                {distanceKm !== undefined ? `A ${distanceKm} km` : 'Punto marcado en mapa'}
+                {routes.length > 0 ? ` · ${routes.length} rutas` : ''}
+              </Text>
+            </View>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.minimizedGoBtn}
+            activeOpacity={0.85}
+            onPress={() => onStartDirectRoute(point)}>
+            <Icon name="navigation-variant" size={14} color="#FFFFFF" style={{ marginRight: 4 }} />
+            <Text style={styles.minimizedGoText}>Ir</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.actionIconBtn}
+            accessibilityLabel="Expandir punto"
+            onPress={() => {
+              minimizedOffsetY.current = 0;
+              sheetDragY.setValue(0);
+              setIsMinimized(false);
+            }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Icon name="chevron-up" size={20} color="#F8FAFC" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={onClose}
+            style={styles.closeBtn}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <Icon name="close" size={20} color="#94A3B8" />
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <>
 
       {/* Cabecera con Insignia de Punto Marcado y Acciones Rápidas */}
       <View style={styles.headerRow}>
@@ -198,6 +322,18 @@ export const MarkedPointDetailSheet: React.FC<MarkedPointDetailSheetProps> = ({
             style={styles.actionIconBtn}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
             <Icon name="google-maps" size={19} color="#38BDF8" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => {
+              minimizedOffsetY.current = 0;
+              sheetDragY.setValue(0);
+              setIsMinimized(true);
+            }}
+            style={styles.actionIconBtn}
+            accessibilityLabel="Minimizar ventana"
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Icon name="chevron-down" size={20} color="#38BDF8" />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -541,7 +677,9 @@ export const MarkedPointDetailSheet: React.FC<MarkedPointDetailSheetProps> = ({
           </View>
         </View>
       </Modal>
-    </View>
+        </>
+      )}
+    </Animated.View>
   );
 };
 
@@ -564,6 +702,50 @@ const styles = StyleSheet.create({
     shadowRadius: 18,
     elevation: 16,
     zIndex: 9999,
+  },
+  sheetContainerMinimized: {
+    paddingTop: 6,
+    paddingBottom: 10,
+    borderRadius: 18,
+  },
+  dragHintMini: {
+    color: '#64748B',
+    fontSize: 9,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  minimizedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  minimizedInfoTouch: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  minimizedTitle: {
+    color: '#F8FAFC',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  minimizedSub: {
+    color: '#38BDF8',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  minimizedGoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#059669',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  minimizedGoText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
   },
   dragHandleContainer: {
     alignItems: 'center',

@@ -11,64 +11,105 @@ import {
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
-  Alert,
   Image,
+  Alert,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppConfig } from '../config/AppConfig';
-import { supabase } from '../lib/supabase';
+import { subscriptionService } from '../services/SubscriptionService';
+
+type PlanChoiceId = 'free' | 'premium' | 'premium_annual';
 
 interface Plan {
-  id: string;
+  id: PlanChoiceId;
   name: string;
   price: number;
   currency: string;
   period?: string;
+  badge?: string;
   features: string[];
   popular?: boolean;
 }
 
 interface PlanSelectionScreenProps {
-  onComplete: () => void;
+  onComplete: (plan?: 'free' | 'premium') => void;
   onSkip: () => void;
 }
 
 export default function PlanSelectionScreen({ onComplete, onSkip }: PlanSelectionScreenProps) {
-  const [selectedPlan, setSelectedPlan] = useState<string>('premium');
+  const insets = useSafeAreaInsets();
+  const [selectedPlan, setSelectedPlan] = useState<PlanChoiceId>('premium_annual');
   const [loading, setLoading] = useState(false);
 
   const plans: Plan[] = [
-    { ...AppConfig.PLANS.PREMIUM, popular: true },
-    AppConfig.PLANS.FREE,
+    {
+      ...(AppConfig.PLANS.PREMIUM_ANNUAL as Omit<Plan, 'id'> & { id: 'premium_annual' }),
+      popular: true,
+    },
+    AppConfig.PLANS.PREMIUM as Omit<Plan, 'id'> & { id: 'premium' },
+    AppConfig.PLANS.FREE as Omit<Plan, 'id'> & { id: 'free' },
   ];
+
+  const handleVerifyPro = async () => {
+    setLoading(true);
+    try {
+      const status = await subscriptionService.getVerifiedSubscription(true);
+      if (status.isPro) {
+        Alert.alert(
+          'Plan Pro activado',
+          'Tu suscripción ha sido verificada. ¡Disfruta de CamperSites Pro sin anuncios!'
+        );
+        onComplete('premium');
+        return;
+      }
+      Alert.alert(
+        'Activación pendiente',
+        `Aún no consta un pago verificado en tu cuenta. Si acabas de pagar en PayPal, espera unos minutos o escribe a ${AppConfig.PAYMENTS.SUPPORT_EMAIL} con el correo usado en el pago.`,
+        [
+          { text: 'Seguir en Gratis', onPress: () => onComplete('free') },
+          { text: 'Cerrar', style: 'cancel' },
+        ]
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleContinue = async () => {
     setLoading(true);
 
     try {
-      // Guardar localmente siempre para funcionamiento offline y sin fricción
-      await AsyncStorage.setItem('@camper_user_plan', selectedPlan);
+      // Fail-closed (ADR-0004): nunca se auto-otorga el plan Pro desde el cliente
+      await AsyncStorage.setItem('@camper_user_plan', 'free');
 
-      // Intentar sincronizar con Supabase si hay usuario activo
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          await supabase.auth.updateUser({
-            data: {
-              plan: selectedPlan,
-              plan_started_at: new Date().toISOString(),
-            },
-          });
-        }
-      } catch (cloudErr) {
-        console.log('Plan guardado localmente (modo offline):', cloudErr);
+      if (selectedPlan === 'free') {
+        onComplete('free');
+        return;
       }
 
-      onComplete();
+      const opened = await subscriptionService.openProCheckout();
+      if (!opened) {
+        Alert.alert(
+          'No se pudo abrir PayPal',
+          `Puedes completar el pago desde tu navegador en:\n${AppConfig.PAYMENTS.PAYPAL_PRO_URL}`,
+          [{ text: 'Entrar en Gratis', onPress: () => onComplete('free') }]
+        );
+        return;
+      }
+
+      Alert.alert(
+        'Pago seguro con PayPal',
+        'Se ha abierto PayPal para activar tu Plan Pro (4,99 €/mes o 29,99 €/año). Indica el email de tu cuenta de CamperSites Pro en la nota del pago.\n\nDespués pulsa "Verificar Plan Pro" o entra en modo Gratis mientras se confirma.',
+        [
+          { text: 'Entrar en Gratis', style: 'cancel', onPress: () => onComplete('free') },
+          { text: 'Verificar Plan Pro', onPress: () => { handleVerifyPro(); } },
+        ]
+      );
     } catch (error: any) {
       console.warn('Error en selección de plan:', error);
-      onComplete();
+      onComplete('free');
     } finally {
       setLoading(false);
     }
@@ -83,7 +124,12 @@ export default function PlanSelectionScreen({ onComplete, onSkip }: PlanSelectio
         resizeMode="contain"
       />
 
-      <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingTop: Math.max(insets.top + 16, 40), paddingBottom: Math.max(insets.bottom + 24, 40) },
+        ]}>
         {/* Header */}
         <View style={styles.header}>
           <View style={styles.logoBadge}>
@@ -113,7 +159,7 @@ export default function PlanSelectionScreen({ onComplete, onSkip }: PlanSelectio
             
             {plan.popular && (
               <View style={styles.popularBadge}>
-                <Text style={styles.popularBadgeText}>RECOMENDADO</Text>
+                <Text style={styles.popularBadgeText}>{plan.badge || 'RECOMENDADO'}</Text>
               </View>
             )}
 
@@ -172,16 +218,27 @@ export default function PlanSelectionScreen({ onComplete, onSkip }: PlanSelectio
               <ActivityIndicator color="#0F172A" size="small" />
             ) : (
               <Text style={styles.continueButtonText}>
-                {selectedPlan === 'premium' ? 'Continuar con Plan Pro' : 'Comenzar Gratis'}
+                {selectedPlan === 'free'
+                  ? 'Comenzar Gratis'
+                  : selectedPlan === 'premium_annual'
+                    ? 'Pagar Pro Anual · 29,99 € (PayPal)'
+                    : 'Pagar Pro Mensual · 4,99 € (PayPal)'}
               </Text>
             )}
           </TouchableOpacity>
 
           <TouchableOpacity
             style={styles.skipButton}
+            onPress={handleVerifyPro}
+            disabled={loading}>
+            <Text style={styles.verifyButtonText}>¿Ya pagaste en PayPal? Verificar Plan Pro</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.skipButton}
             onPress={onSkip}
             disabled={loading}>
-            <Text style={styles.skipButtonText}>Continuar al cuestionario ➔</Text>
+            <Text style={styles.skipButtonText}>Entrar en modo Gratis por ahora ➔</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -357,6 +414,11 @@ const styles = StyleSheet.create({
   skipButton: {
     paddingVertical: 10,
     alignItems: 'center',
+  },
+  verifyButtonText: {
+    color: '#38BDF8',
+    fontSize: 13,
+    fontWeight: '700',
   },
   skipButtonText: {
     color: '#94A3B8',

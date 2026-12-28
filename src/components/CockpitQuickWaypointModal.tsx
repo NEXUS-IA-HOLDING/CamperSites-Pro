@@ -90,15 +90,20 @@ export const CockpitQuickWaypointModal: React.FC<CockpitQuickWaypointModalProps>
             latitude: spot.latitude,
             longitude: spot.longitude,
             address: spot.address || `${spot.city || 'En ruta'}, ${spot.province || ''}`,
-            pricePerUnit: '0,94 €/L',
+            pricePerUnit: spot.price && spot.price > 0 ? `${spot.price} €/L` : undefined,
             badge: 'Surtidor Truma GLP',
           });
         }
       } else if (activeCategory === 'supermarket') {
-        if (spot.suitable_for_large_vehicles || spot.category.includes('PARKING') || spot.name.toLowerCase().includes('comercial')) {
+        if (
+          spot.category.includes('SUPERMERCADO') ||
+          spot.suitable_for_large_vehicles ||
+          spot.category.includes('PARKING') ||
+          spot.name.toLowerCase().includes('comercial')
+        ) {
           results.push({
             id: spot.id,
-            name: spot.name.includes('Área') ? `Centro Comercial & Parking (${spot.city || 'Camper'})` : spot.name,
+            name: spot.name,
             category: 'supermarket',
             categoryLabel: '🛒 Súper / Parking Alto',
             distanceKm: distKm,

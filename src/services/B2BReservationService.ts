@@ -1,12 +1,12 @@
 /**
  * B2BReservationService.ts
- * Central de Reservas B2B para Áreas Camper, Campings y Parkings Privados
+ * Central de Solicitudes de Pre-Reserva B2B para Áreas Camper, Campings y Parkings Privados
  *
  * Características:
- * - Reserva de parcelas garantizadas con verificación de gálibo y longitud del vehículo.
- * - Suplementos de cabina: Conexión eléctrica (220V 16A), toma de agua y mascotas.
- * - Cálculo de comisiones B2B (10% de comisión CamperSites Pro, 21% IVA).
- * - Generación de voucher con código QR de acceso y PIN numérico de 6 dígitos para barreras automáticas.
+ * - Solicitud de pre-reserva de parcelas con verificación de gálibo y longitud del vehículo.
+ * - Suplementos orientativos: Conexión eléctrica (220V 16A), toma de agua y mascotas.
+ * - Cálculo estimado de importes y desglose (10% gestión B2B, 21% IVA).
+ * - Estado inicial honesto `pending_confirmation` (sin cobro automático en app ni acceso confirmado hasta validación del operador).
  * - Soporte offline robusto con persistencia en AsyncStorage y sincronización con Supabase.
  */
 
@@ -74,7 +74,7 @@ export interface B2BReservationRequest {
 
 export interface B2BReservationResult {
   bookingId: string;
-  status: 'confirmed' | 'pending_payment';
+  status: 'pending_confirmation' | 'pending_payment' | 'confirmed';
   areaId: string;
   areaName: string;
   checkInDate: string;
@@ -313,14 +313,13 @@ class B2BReservationServiceImpl {
     );
 
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-    const bookingId = `CP-B2B-${Date.now().toString().slice(-4)}${randomSuffix}`;
-    const barrierPin = Math.floor(100000 + Math.random() * 900000).toString();
+    const bookingId = `CP-REQ-${Date.now().toString().slice(-4)}${randomSuffix}`;
     const cleanPlate = request.licensePlate.toUpperCase().trim();
-    const qrAccessCode = `CAMPERSITES:BOOKING:${bookingId}:${cleanPlate}`;
+    const qrAccessCode = `CAMPERSITES:PRERESERVA:${bookingId}:${cleanPlate}`;
 
     const reservation: B2BReservationResult = {
       bookingId,
-      status: 'confirmed',
+      status: 'pending_confirmation',
       areaId: request.areaId,
       areaName: request.areaName,
       checkInDate: request.checkInDate,
@@ -335,7 +334,7 @@ class B2BReservationServiceImpl {
       taxesTotal: quote.taxesTotal,
       totalAmount: quote.totalAmount,
       qrAccessCode,
-      barrierPinCode: barrierPin,
+      barrierPinCode: 'PENDIENTE',
       createdAt: Date.now(),
     };
 
@@ -413,7 +412,7 @@ class B2BReservationServiceImpl {
       } else {
         Logger.info(
           'B2BReservationService',
-          `Reservation ${reservation.bookingId} synced to Supabase successfully`
+          `Pre-reservation request ${reservation.bookingId} synced to Supabase (pending_confirmation)`
         );
       }
     } catch (err) {

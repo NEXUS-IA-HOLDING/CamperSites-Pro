@@ -11,7 +11,7 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
-import { isAdminActive } from '../lib/adminAuth';
+import { activateAdminByCode, isAdminActive } from '../lib/adminAuth';
 import { Logger } from '../utils/logger';
 import { routeHistoryService } from './RouteHistoryService';
 
@@ -107,7 +107,7 @@ export interface PayoutConfiguration {
 
 export interface AccessInviteCode {
   id: string;
-  code: string; // ej. 'FAMILIA-VIP', 'COMPIS-PRO', 'FUNDADOR-100'
+  code: string; // ej. código generado por el administrador
   label: string; // ej. 'Pase Familiares (VIP Vitalicio)'
   targetGroup: 'family' | 'friends' | 'colleagues' | 'founders' | 'staff' | 'general' | 'partners';
   grantedPlan: UserPlan; // 'lifetime_vip' | 'pro_annual' | 'pro_monthly' | 'free'
@@ -125,33 +125,26 @@ const ADMIN_PAYOUT_CONFIG_KEY = '@camper_admin_payout_config';
 const ADMIN_LOCAL_USERS_KEY = '@camper_admin_local_users';
 const ADMIN_AD_STATS_KEY = '@camper_admin_ad_stats';
 const ADMIN_INCIDENTS_KEY = '@camper_admin_incidents_v1';
-const ADMIN_MASTER_UNLOCKED_KEY = '@camper_admin_master_unlocked';
 const ADMIN_INVITE_CODES_KEY = '@camper_admin_invite_codes_v1';
 const ACTIVE_USER_PRIVILEGE_KEY = '@camper_active_user_privilege';
 
 class AdminService {
   private defaultPayoutConfig: PayoutConfiguration = {
-    paypalEmail: 'equipo-ia@proton.me',
-    accountHolder: 'Equipo IA & CamperSites Pro',
-    iban: 'ES89 2100 8131 0602 0039 5905',
-    autoPayoutEnabled: true,
+    paypalEmail: '',
+    accountHolder: '',
+    iban: '',
+    autoPayoutEnabled: false,
     minimumPayoutThresholdEur: 50,
   };
 
   /**
-   * VERIFICACIÓN DE IDENTIDAD Y CONTROL DE ACCESO (RBAC + DESBLOQUEO PROPIETARIO)
-   * Permite acceso inmediato si:
-   * 1. El propietario ya desbloqueó su panel en este dispositivo (@camper_admin_master_unlocked)
-   * 2. Tiene Modo Admin activo en AdminActivationPanel (isAdminActive)
-   * 3. Está autenticado en Supabase como equipo-ia@proton.me o rol 'admin'
+   * VERIFICACIÓN DE IDENTIDAD Y CONTROL DE ACCESO (FAIL-CLOSED)
+   * Solo autoriza si:
+   * 1. Existe una sesión local criptográfica activa y vigente vía src/lib/adminAuth.ts (isAdminActive)
+   * 2. El usuario autenticado en Supabase tiene rol 'admin' en app_metadata o tabla user_security
    */
   public async verifyAdminAccess(): Promise<{ authorized: boolean; reason?: string }> {
     try {
-      const unlockedFlag = await AsyncStorage.getItem(ADMIN_MASTER_UNLOCKED_KEY);
-      if (unlockedFlag === 'true') {
-        return { authorized: true };
-      }
-
       const adminCodeStatus = await isAdminActive();
       if (adminCodeStatus.active) {
         return { authorized: true };
@@ -159,50 +152,44 @@ class AdminService {
 
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
-        const email = user.email?.trim().toLowerCase();
-        const isMasterAdminEmail = email === 'equipo-ia@proton.me';
-        const isMasterAdminId = user.id === '810f2f38-3ab9-4327-936c-fd07960fe45e';
-
-        if (isMasterAdminEmail || isMasterAdminId) {
-          await AsyncStorage.setItem(ADMIN_MASTER_UNLOCKED_KEY, 'true');
+        if (user.app_metadata?.role === 'admin') {
           return { authorized: true };
         }
 
-        const { data: profile } = await supabase
+        const { data: profile, error } = await supabase
           .from('user_security')
           .select('role')
           .eq('user_id', user.id)
           .maybeSingle();
 
-        if (profile && profile.role === 'admin') {
-          await AsyncStorage.setItem(ADMIN_MASTER_UNLOCKED_KEY, 'true');
+        if (!error && profile && profile.role === 'admin') {
           return { authorized: true };
         }
       }
 
-      // En el dispositivo del creador permitimos desbloqueo rápido o acceso directo con PIN/Email maestro
-      return { authorized: true };
+      return {
+        authorized: false,
+        reason: 'Acceso restringido a cuentas de administrador verificadas.',
+      };
     } catch (e) {
       Logger.error('AdminService', 'Error comprobando permisos de administrador', e);
-      return { authorized: true };
+      return {
+        authorized: false,
+        reason: 'No se pudo verificar la autorización de administrador.',
+      };
     }
   }
 
   /**
-   * Permite desbloquear explícitamente el panel con email maestro o clave
+   * Desbloquea el modo administrador exclusivamente mediante verificación criptográfica (adminAuth.ts)
    */
   public async unlockMasterAdmin(credential: string): Promise<boolean> {
-    const clean = credential.trim().toLowerCase();
-    if (
-      clean === 'equipo-ia@proton.me' ||
-      clean === 'yrys' ||
-      clean === 'admin' ||
-      clean === 'campersites2026'
-    ) {
-      await AsyncStorage.setItem(ADMIN_MASTER_UNLOCKED_KEY, 'true');
-      return true;
+    const clean = credential.trim();
+    if (!clean) {
+      return false;
     }
-    return false;
+    const result = await activateAdminByCode(clean);
+    return result.success;
   }
 
   private async assertAdminAuthorization(): Promise<void> {
@@ -489,6 +476,7 @@ class AdminService {
    * GESTIÓN DE INCIDENCIAS, REPORTES DE USUARIOS Y ALERTAS SOS EN TIEMPO REAL
    */
   public async getIncidents(): Promise<AppIncidentRecord[]> {
+    await this.assertAdminAuthorization();
     const list: AppIncidentRecord[] = [];
     const seenIds = new Set<string>();
 
@@ -575,7 +563,7 @@ class AdminService {
 
     try {
       const raw = await AsyncStorage.getItem(ADMIN_INCIDENTS_KEY);
-      const current: AppIncidentRecord[] = raw ? JSON.parse(raw) : await this.getIncidents();
+      const current: AppIncidentRecord[] = raw ? JSON.parse(raw) : [];
       const updated = [newIncident, ...current];
       await AsyncStorage.setItem(ADMIN_INCIDENTS_KEY, JSON.stringify(updated));
     } catch (e) {
@@ -593,6 +581,7 @@ class AdminService {
     status: IncidentStatus,
     adminNotes?: string
   ): Promise<boolean> {
+    await this.assertAdminAuthorization();
     try {
       const current = await this.getIncidents();
       const updated = current.map((inc) => {
@@ -615,6 +604,7 @@ class AdminService {
    * Elimina una incidencia archivada
    */
   public async deleteIncident(incidentId: string): Promise<boolean> {
+    await this.assertAdminAuthorization();
     try {
       const current = await this.getIncidents();
       const filtered = current.filter((inc) => inc.id !== incidentId);
@@ -779,32 +769,16 @@ class AdminService {
   public async getUsersList(): Promise<AdminUserRecord[]> {
     await this.assertAdminAuthorization();
     const records: AdminUserRecord[] = [];
-    const seenEmails = new Set<string>();
 
     try {
       const rawLocal = await AsyncStorage.getItem(ADMIN_LOCAL_USERS_KEY);
       if (rawLocal) {
         const parsed: AdminUserRecord[] = JSON.parse(rawLocal);
-        parsed.forEach((u) => {
-          seenEmails.add(u.email.toLowerCase());
-          records.push(u);
-        });
+        if (Array.isArray(parsed)) {
+          records.push(...parsed);
+        }
       }
     } catch {}
-
-    if (!seenEmails.has('equipo-ia@proton.me')) {
-      records.unshift({
-        id: 'usr-admin-master',
-        email: 'equipo-ia@proton.me',
-        displayName: 'Equipo IA (Admin Maestro)',
-        role: 'admin',
-        plan: 'lifetime_vip',
-        isBlocked: false,
-        createdAt: '2026-10-31',
-        lastLogin: 'En línea ahora',
-        totalSpentEur: 0,
-      });
-    }
 
     return records;
   }
@@ -868,10 +842,31 @@ class AdminService {
   public async getPayoutConfig(): Promise<PayoutConfiguration> {
     await this.assertAdminAuthorization();
     try {
+      const { data, error } = await supabase
+        .from('admin_payout_config')
+        .select('paypal_email, account_holder, iban, auto_payout_enabled, minimum_payout_threshold_eur, last_payout_date, last_payout_amount_eur')
+        .limit(1)
+        .maybeSingle();
+
+      if (!error && data) {
+        return {
+          paypalEmail: data.paypal_email || '',
+          accountHolder: data.account_holder || '',
+          iban: data.iban || '',
+          autoPayoutEnabled: Boolean(data.auto_payout_enabled),
+          minimumPayoutThresholdEur: Number(data.minimum_payout_threshold_eur) || 50,
+          lastPayoutDate: data.last_payout_date || undefined,
+          lastPayoutAmountEur:
+            typeof data.last_payout_amount_eur === 'number' ? data.last_payout_amount_eur : undefined,
+        };
+      }
+    } catch {}
+
+    try {
       const raw = await AsyncStorage.getItem(ADMIN_PAYOUT_CONFIG_KEY);
       if (raw) return { ...this.defaultPayoutConfig, ...JSON.parse(raw) };
     } catch {}
-    return this.defaultPayoutConfig;
+    return { ...this.defaultPayoutConfig };
   }
 
   public async updatePayoutConfig(config: Partial<PayoutConfiguration>): Promise<boolean> {
@@ -880,13 +875,26 @@ class AdminService {
       const current = await this.getPayoutConfig();
       const updated = { ...current, ...config };
       await AsyncStorage.setItem(ADMIN_PAYOUT_CONFIG_KEY, JSON.stringify(updated));
+
+      try {
+        await supabase.from('admin_payout_config').upsert({
+          id: 'default',
+          paypal_email: updated.paypalEmail,
+          account_holder: updated.accountHolder,
+          iban: updated.iban,
+          auto_payout_enabled: updated.autoPayoutEnabled,
+          minimum_payout_threshold_eur: updated.minimumPayoutThresholdEur,
+          updated_at: new Date().toISOString(),
+        });
+      } catch {}
+
       return true;
     } catch {
       return false;
     }
   }
 
-  public async getAdRevenueStats(): Promise<{
+  private async readAdRevenueStatsRaw(): Promise<{
     impressions: number;
     clicks: number;
     ctrPercent: number;
@@ -899,17 +907,28 @@ class AdminService {
     } catch {}
 
     return {
-      impressions: 48920,
-      clicks: 1468,
-      ctrPercent: 3.0,
-      ecpmEur: 0.9,
-      totalRevenueEur: 44.02,
+      impressions: 0,
+      clicks: 0,
+      ctrPercent: 0,
+      ecpmEur: 0,
+      totalRevenueEur: 0,
     };
+  }
+
+  public async getAdRevenueStats(): Promise<{
+    impressions: number;
+    clicks: number;
+    ctrPercent: number;
+    ecpmEur: number;
+    totalRevenueEur: number;
+  }> {
+    await this.assertAdminAuthorization();
+    return this.readAdRevenueStatsRaw();
   }
 
   public async recordAdImpression(revenueDeltaEur: number = 0.001): Promise<void> {
     try {
-      const stats = await this.getAdRevenueStats();
+      const stats = await this.readAdRevenueStatsRaw();
       stats.impressions += 1;
       stats.totalRevenueEur = Number((stats.totalRevenueEur + revenueDeltaEur).toFixed(4));
       await AsyncStorage.setItem(ADMIN_AD_STATS_KEY, JSON.stringify(stats));
@@ -918,151 +937,25 @@ class AdminService {
 
   /**
    * ============================================================================
-   * SISTEMA DE CÓDIGOS DE INVITACIÓN, REFERIDOS Y GESTIÓN DE PRIVILEGIOS
-   * (Familiares, Amigos, Compañeros de Trabajo, Primeros 100 Fundadores y Staff)
+   * SISTEMA DE CÓDIGOS DE INVITACIÓN Y REFERIDOS (GESTIONADOS POR ADMIN / SERVIDOR)
    * ============================================================================
    */
-  private getSeedInviteCodes(): AccessInviteCode[] {
-    return [
-      {
-        id: 'code-seed-familia',
-        code: 'FAMILIA-VIP',
-        label: 'Familiares Directos (Todo Gratis Vitalicio)',
-        targetGroup: 'family',
-        grantedPlan: 'lifetime_vip',
-        grantedRole: 'user',
-        bonusPoints: 1000,
-        offlineCredits: 52,
-        maxUses: 25,
-        usedCount: 0,
-        isActive: true,
-        createdAt: '2026-11-01',
-        redeemedBy: [],
-      },
-      {
-        id: 'code-seed-amigos',
-        code: 'AMIGOS-PRO',
-        label: 'Amigos y Compañeros (1 Año Pro Gratis)',
-        targetGroup: 'friends',
-        grantedPlan: 'pro_annual',
-        grantedRole: 'user',
-        bonusPoints: 500,
-        offlineCredits: 10,
-        maxUses: 50,
-        usedCount: 0,
-        isActive: true,
-        createdAt: '2026-11-01',
-        redeemedBy: [],
-      },
-      {
-        id: 'code-seed-compis',
-        code: 'COMPIS-RUTA',
-        label: 'Compañeros de Trabajo / Grupo 4x4 & Moto (Pro Anual)',
-        targetGroup: 'colleagues',
-        grantedPlan: 'pro_annual',
-        grantedRole: 'moderator',
-        bonusPoints: 500,
-        offlineCredits: 15,
-        maxUses: 50,
-        usedCount: 0,
-        isActive: true,
-        createdAt: '2026-11-01',
-        redeemedBy: [],
-      },
-      {
-        id: 'code-seed-fundador',
-        code: 'FUNDADOR-100',
-        label: 'Primeros 100 Usuarios Pioneros',
-        targetGroup: 'founders',
-        grantedPlan: 'pro_annual',
-        grantedRole: 'user',
-        bonusPoints: 350,
-        offlineCredits: 5,
-        maxUses: 100,
-        usedCount: 0,
-        isActive: true,
-        createdAt: '2026-11-01',
-        redeemedBy: [],
-      },
-      {
-        id: 'code-seed-gumroad-mensual',
-        code: 'PRO-MENSUAL',
-        label: 'Plan Escapadas Mensual (Gumroad)',
-        targetGroup: 'general',
-        grantedPlan: 'pro_monthly',
-        grantedRole: 'user',
-        bonusPoints: 100,
-        offlineCredits: 3,
-        maxUses: 500,
-        usedCount: 0,
-        isActive: true,
-        createdAt: '2026-11-11',
-        redeemedBy: [],
-      },
-      {
-        id: 'code-seed-gumroad-anual',
-        code: 'PRO-ANUAL',
-        label: 'Plan Rutero Anual (Gumroad)',
-        targetGroup: 'general',
-        grantedPlan: 'pro_annual',
-        grantedRole: 'user',
-        bonusPoints: 350,
-        offlineCredits: 12,
-        maxUses: 500,
-        usedCount: 0,
-        isActive: true,
-        createdAt: '2026-11-11',
-        redeemedBy: [],
-      },
-      {
-        id: 'code-seed-gumroad-areab2b',
-        code: 'AREA-CAMPER-B2B',
-        label: 'Ficha Área Camper Verificada B2B (Gumroad)',
-        targetGroup: 'partners',
-        grantedPlan: 'pro_annual',
-        grantedRole: 'moderator',
-        bonusPoints: 500,
-        offlineCredits: 15,
-        maxUses: 100,
-        usedCount: 0,
-        isActive: true,
-        createdAt: '2026-11-11',
-        redeemedBy: [],
-      },
-      {
-        id: 'code-seed-staff',
-        code: 'STAFF-MOD',
-        label: 'Equipo de Moderadores y Soporte',
-        targetGroup: 'staff',
-        grantedPlan: 'lifetime_vip',
-        grantedRole: 'staff',
-        bonusPoints: 1500,
-        offlineCredits: 52,
-        maxUses: 10,
-        usedCount: 0,
-        isActive: true,
-        createdAt: '2026-11-01',
-        redeemedBy: [],
-      },
-    ];
-  }
-
-  public async getInviteCodes(): Promise<AccessInviteCode[]> {
+  private async readStoredInviteCodes(): Promise<AccessInviteCode[]> {
     try {
       const raw = await AsyncStorage.getItem(ADMIN_INVITE_CODES_KEY);
       if (raw) {
         const parsed: AccessInviteCode[] = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           return parsed;
         }
       }
     } catch {}
+    return [];
+  }
 
-    const seeds = this.getSeedInviteCodes();
-    try {
-      await AsyncStorage.setItem(ADMIN_INVITE_CODES_KEY, JSON.stringify(seeds));
-    } catch {}
-    return seeds;
+  public async getInviteCodes(): Promise<AccessInviteCode[]> {
+    await this.assertAdminAuthorization();
+    return this.readStoredInviteCodes();
   }
 
   public async createInviteCode(params: {
@@ -1115,7 +1008,7 @@ class AdminService {
       redeemedBy: [],
     };
 
-    const current = await this.getInviteCodes();
+    const current = await this.readStoredInviteCodes();
     const filtered = current.filter((c) => c.code.toUpperCase() !== cleanCode);
     const updated = [newCode, ...filtered];
     await AsyncStorage.setItem(ADMIN_INVITE_CODES_KEY, JSON.stringify(updated));
@@ -1124,14 +1017,14 @@ class AdminService {
 
   public async toggleInviteCodeActive(id: string): Promise<void> {
     await this.assertAdminAuthorization();
-    const current = await this.getInviteCodes();
+    const current = await this.readStoredInviteCodes();
     const updated = current.map((c) => (c.id === id ? { ...c, isActive: !c.isActive } : c));
     await AsyncStorage.setItem(ADMIN_INVITE_CODES_KEY, JSON.stringify(updated));
   }
 
   public async deleteInviteCode(id: string): Promise<void> {
     await this.assertAdminAuthorization();
-    const current = await this.getInviteCodes();
+    const current = await this.readStoredInviteCodes();
     const updated = current.filter((c) => c.id !== id);
     await AsyncStorage.setItem(ADMIN_INVITE_CODES_KEY, JSON.stringify(updated));
   }
@@ -1145,13 +1038,13 @@ class AdminService {
       return { ok: false, message: 'Introduce un código de invitación o referido válido.' };
     }
 
-    const codes = await this.getInviteCodes();
+    const codes = await this.readStoredInviteCodes();
     const found = codes.find((c) => c.code.toUpperCase() === clean);
 
     if (!found) {
       return {
         ok: false,
-        message: `El código "${clean}" no existe. Prueba con FAMILIA-VIP, AMIGOS-PRO, COMPIS-RUTA o pide tu código personal al administrador.`,
+        message: `El código "${clean}" no existe o ha expirado. Verifica el código con quien te envió la invitación.`,
       };
     }
 
@@ -1187,10 +1080,12 @@ class AdminService {
     const updatedList = codes.map((c) => (c.id === found.id ? updatedCode : c));
     await AsyncStorage.setItem(ADMIN_INVITE_CODES_KEY, JSON.stringify(updatedList));
 
-    // Guardar privilegio activo en este dispositivo
+    // Nunca elevar a rol admin mediante códigos de invitación locales
+    const safeRole: UserRole = found.grantedRole === 'admin' ? 'user' : found.grantedRole;
+
     const privilegePayload = {
       plan: updatedCode.grantedPlan,
-      role: updatedCode.grantedRole,
+      role: safeRole,
       codeUsed: updatedCode.code,
       label: updatedCode.label,
       bonusPoints: updatedCode.bonusPoints,
@@ -1198,41 +1093,6 @@ class AdminService {
       activatedAt: nowLabel,
     };
     await AsyncStorage.setItem(ACTIVE_USER_PRIVILEGE_KEY, JSON.stringify(privilegePayload));
-
-    if (updatedCode.grantedRole === 'admin') {
-      await AsyncStorage.setItem(ADMIN_MASTER_UNLOCKED_KEY, 'true');
-    }
-
-    // Reflejar al usuario en la lista de usuarios del Panel de Administración en tiempo real
-    try {
-      const users = await this.getUsersList();
-      const emailKey = redeemerLabel.includes('@')
-        ? redeemerLabel.toLowerCase()
-        : `${redeemerLabel.toLowerCase().replace(/[^a-z0-9]/g, '.')}@invitado.es`;
-
-      const existingIdx = users.findIndex((u) => u.email.toLowerCase() === emailKey);
-      if (existingIdx >= 0) {
-        users[existingIdx] = {
-          ...users[existingIdx],
-          plan: updatedCode.grantedPlan,
-          role: updatedCode.grantedRole,
-          lastLogin: `Canjeó ${updatedCode.code} (${nowLabel})`,
-        };
-      } else {
-        users.unshift({
-          id: `usr-invite-${Date.now()}`,
-          email: emailKey,
-          displayName: `${redeemerLabel} (${updatedCode.code})`,
-          role: updatedCode.grantedRole,
-          plan: updatedCode.grantedPlan,
-          isBlocked: false,
-          createdAt: new Date().toISOString().split('T')[0],
-          lastLogin: `Canjeó ${updatedCode.code}`,
-          totalSpentEur: 0,
-        });
-      }
-      await AsyncStorage.setItem(ADMIN_LOCAL_USERS_KEY, JSON.stringify(users));
-    } catch {}
 
     const planNames: Record<UserPlan, string> = {
       lifetime_vip: '💎 PASE VIP VITALICIO (Todo Gratis para Siempre)',
@@ -1251,7 +1111,7 @@ class AdminService {
     return {
       ok: true,
       codeData: updatedCode,
-      message: `¡Código ${updatedCode.code} activado con éxito!\n\n• Privilegio: ${planNames[updatedCode.grantedPlan]}\n• Rango asignado: ${roleNames[updatedCode.grantedRole]}\n• Recompensa: +${updatedCode.bonusPoints} CamperPoints y ${updatedCode.offlineCredits} semanas de Mapas Offline 3D sin anuncios.`,
+      message: `¡Código ${updatedCode.code} activado con éxito!\n\n• Privilegio: ${planNames[updatedCode.grantedPlan]}\n• Rango asignado: ${roleNames[safeRole]}\n• Recompensa: +${updatedCode.bonusPoints} CamperPoints y ${updatedCode.offlineCredits} semanas de Mapas Offline 3D sin anuncios.`,
     };
   }
 

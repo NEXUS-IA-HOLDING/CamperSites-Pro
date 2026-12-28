@@ -198,8 +198,12 @@ export const PreDepartureChecklistModal: React.FC<PreDepartureChecklistModalProp
                   <TouchableOpacity
                     style={styles.repsolDiscountRow}
                     activeOpacity={0.8}
-                    onPress={() => Linking.openURL('https://repsol.es/particulares/vehiculo/autogas-glp/?promo=CAMPERSITESPRO')}>
-                    <Icon name="tag-percent" size={16} color="#FF6D00" style={{ marginRight: 6 }} />
+                    onPress={() =>
+                      Linking.openURL(
+                        'https://repsol.es/particulares/vehiculo/autogas-glp/?promo=CAMPERSITESPRO'
+                      ).catch(() => {})
+                    }>
+                    <Icon name="sale" size={16} color="#FF6D00" style={{ marginRight: 6 }} />
                     <Text style={styles.repsolDiscountText}>
                       Ahorra <Text style={{ fontWeight: '800', color: '#FF6D00' }}>-{costEstimate.repsolSavingsEur.toFixed(2)}€</Text> con Repsol Waylet (10 cts/L dto)
                     </Text>

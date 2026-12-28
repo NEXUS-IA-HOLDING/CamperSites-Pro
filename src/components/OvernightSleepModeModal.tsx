@@ -6,7 +6,7 @@
  * Monitoriza las rachas de viento nocturnas para avisar si peligra el toldo exterior.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet,
   View,
@@ -16,6 +16,8 @@ import {
   Platform,
   Vibration,
   Alert,
+  Linking,
+  Clipboard,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { camperWeatherService, CamperWeatherReport } from '../services/CamperWeatherService';
@@ -28,6 +30,12 @@ interface Props {
   onClose: () => void;
 }
 
+const formatCoordinatePair = (lat: number, lng: number): string => {
+  const latStr = `${Math.abs(lat).toFixed(5)}° ${lat >= 0 ? 'N' : 'S'}`;
+  const lngStr = `${Math.abs(lng).toFixed(5)}° ${lng >= 0 ? 'E' : 'W'}`;
+  return `${latStr}, ${lngStr}`;
+};
+
 export const OvernightSleepModeModal: React.FC<Props> = ({
   visible,
   latitude,
@@ -38,6 +46,8 @@ export const OvernightSleepModeModal: React.FC<Props> = ({
   const [dateStr, setDateStr] = useState<string>('');
   const [weather, setWeather] = useState<CamperWeatherReport | null>(null);
   const [isAwningAlarmActive, setIsAwningAlarmActive] = useState<boolean>(true);
+  const awningAlarmRef = useRef<boolean>(true);
+  awningAlarmRef.current = isAwningAlarmActive;
 
   useEffect(() => {
     if (visible) {
@@ -68,10 +78,16 @@ export const OvernightSleepModeModal: React.FC<Props> = ({
       const data = await camperWeatherService.getSpotWeather(latitude, longitude);
       if (data) {
         setWeather(data);
-        // Si las rachas superan 35 km/h y la alarma está activa, alertar
-        if (data.windGustsKmH >= 35 && isAwningAlarmActive) {
+        // Si las rachas superan 35 km/h y la alarma está activa, alertar con cooldown largo de 15 min
+        if (!data.isOfflineFallback && data.windGustsKmH >= 35 && awningAlarmRef.current) {
           Vibration.vibrate([0, 200, 100, 200]);
-          AudioAlertService.speak(`Atención: Racha de viento de ${Math.round(data.windGustsKmH)} kilómetros por hora. Peligro en toldo exterior.`);
+          AudioAlertService.speak(
+            `Atención: Racha de viento de ${Math.round(data.windGustsKmH)} kilómetros por hora. Peligro en toldo exterior.`,
+            'sleep_wind_alarm',
+            15 * 60 * 1000,
+            'safety',
+            true
+          );
         }
       }
     } catch {}
@@ -116,33 +132,74 @@ export const OvernightSleepModeModal: React.FC<Props> = ({
               color={isWindDanger ? '#EF4444' : '#38BDF8'}
               style={{ marginRight: 8 }}
             />
-            <Text style={[styles.weatherCardTitle, isWindDanger && { color: '#EF4444' }]}>
+            <Text style={[styles.weatherCardTitle, isWindDanger && { color: '#EF4444' }, { flex: 1 }]}>
               {isWindDanger ? '⚠️ ALERTA RACHAS DE VIENTO EN TOLDO' : 'Vigilancia Nocturna de Viento'}
             </Text>
+            <TouchableOpacity
+              onPress={() => setIsAwningAlarmActive(prev => !prev)}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+                borderRadius: 10,
+                backgroundColor: isAwningAlarmActive ? 'rgba(56, 189, 248, 0.16)' : 'rgba(100, 116, 139, 0.2)',
+              }}>
+              <Icon
+                name={isAwningAlarmActive ? 'bell-outline' : 'bell-off-outline'}
+                size={14}
+                color={isAwningAlarmActive ? '#38BDF8' : '#94A3B8'}
+                style={{ marginRight: 4 }}
+              />
+              <Text style={{ fontSize: 10, fontWeight: '800', color: isAwningAlarmActive ? '#38BDF8' : '#94A3B8' }}>
+                {isAwningAlarmActive ? 'ALARMA ON' : 'ALARMA OFF'}
+              </Text>
+            </TouchableOpacity>
           </View>
 
           <View style={styles.weatherMetricsRow}>
             <View style={styles.weatherMetric}>
               <Text style={styles.weatherMetricLabel}>Rachas Máximas</Text>
               <Text style={[styles.weatherMetricValue, isWindDanger && { color: '#EF4444' }]}>
-                {weather ? `${Math.round(weather.windGustsKmH)} km/h` : '--'}
+                {weather && !weather.isOfflineFallback ? `${Math.round(weather.windGustsKmH)} km/h` : '--'}
               </Text>
             </View>
 
             <View style={styles.weatherMetric}>
               <Text style={styles.weatherMetricLabel}>Temperatura Exterior</Text>
-              <Text style={styles.weatherMetricValue}>
+              <Text style={[styles.weatherMetricValue, weather?.frostRiskAlert && { color: '#38BDF8' }]}>
                 {weather ? `${Math.round(weather.temperatureC)} °C` : '--'}
               </Text>
             </View>
 
             <View style={styles.weatherMetric}>
               <Text style={styles.weatherMetricLabel}>Estado Toldo</Text>
-              <Text style={[styles.weatherMetricValue, { color: isWindDanger ? '#EF4444' : '#10B981' }]}>
-                {isWindDanger ? 'RECOGER' : 'SEGURO'}
+              <Text
+                style={[
+                  styles.weatherMetricValue,
+                  { color: isWindDanger ? '#EF4444' : weather?.isOfflineFallback ? '#F59E0B' : '#10B981' },
+                ]}>
+                {isWindDanger ? 'RECOGER' : weather?.isOfflineFallback ? 'SIN RED' : 'SEGURO'}
               </Text>
             </View>
           </View>
+
+          {weather?.frostRiskAlert && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.08)' }}>
+              <Icon name="snowflake" size={16} color="#38BDF8" style={{ marginRight: 6 }} />
+              <Text style={{ color: '#BAE6FD', fontSize: 11, fontWeight: '700', flex: 1 }}>
+                Riesgo de helada ({weather.temperatureC}°C): vigila depósito de agua y boiler FrostControl.
+              </Text>
+            </View>
+          )}
+          {weather?.isOfflineFallback && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
+              <Icon name="alert-outline" size={15} color="#F59E0B" style={{ marginRight: 6 }} />
+              <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '600', flex: 1 }}>
+                Sin cobertura en vivo: {weather.safetyAdvice}
+              </Text>
+            </View>
+          )}
         </View>
 
         {/* Coordenadas de Emergencia SOS */}
@@ -150,16 +207,38 @@ export const OvernightSleepModeModal: React.FC<Props> = ({
           <View style={styles.sosTextWrap}>
             <Text style={styles.sosLabel}>COORDENADAS GPS EXACTAS (EN CASO DE ASISTENCIA)</Text>
             <Text style={styles.sosCoords}>
-              {latitude.toFixed(5)}° N, {longitude.toFixed(5)}° W
+              {formatCoordinatePair(latitude, longitude)}
             </Text>
           </View>
           <TouchableOpacity
             style={styles.sosCallBtn}
             onPress={() => {
+              const formattedCoords = formatCoordinatePair(latitude, longitude);
               Alert.alert(
                 'Llamada de Emergencia 112',
-                `Tus coordenadas para los servicios de emergencia son:\n\nLatitud: ${latitude.toFixed(5)}\nLongitud: ${longitude.toFixed(5)}`,
-                [{ text: 'Entendido' }]
+                `Tus coordenadas para los servicios de emergencia son:\n\n${formattedCoords}`,
+                [
+                  { text: 'Cancelar', style: 'cancel' },
+                  {
+                    text: 'Copiar Coordenadas',
+                    onPress: () => {
+                      Clipboard.setString(formattedCoords);
+                      Alert.alert('Coordenadas Copiadas', formattedCoords);
+                    },
+                  },
+                  {
+                    text: 'Llamar al 112',
+                    style: 'destructive',
+                    onPress: () => {
+                      Linking.openURL('tel:112').catch(() => {
+                        Alert.alert(
+                          'Marcador no disponible',
+                          `Marca el 112 manualmente.\nCoordenadas: ${formattedCoords}`
+                        );
+                      });
+                    },
+                  },
+                ]
               );
             }}>
             <Icon name="phone-alert" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />

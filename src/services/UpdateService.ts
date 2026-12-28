@@ -7,7 +7,7 @@
  * 2. Canal Secundario de respaldo: GitHub Releases API (`/releases/latest`)
  */
 
-import { Linking, Alert } from 'react-native';
+import { Linking, Alert, Platform } from 'react-native';
 
 export interface ReleaseInfo {
   version: string;
@@ -22,13 +22,16 @@ export interface ReleaseInfo {
   isNewer: boolean;
 }
 
-export const CURRENT_VERSION = '2.1.0';
-export const CURRENT_VERSION_CODE = 5;
+export const CURRENT_VERSION = '2.2.0';
+export const CURRENT_VERSION_CODE = 6;
 
 const GITHUB_REPO = 'NEXUS-IA-HOLDING/CamperSites-Pro';
-const PAGES_VERSION_URL = 'https://nexus-ia-holding.github.io/CamperSites-Pro/version.json';
+const PAGES_VERSION_URL = 'https://camper.nexusaiholding.com/version.json';
 const GITHUB_LATEST_RELEASE_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
-const DEFAULT_FALLBACK_URL = 'https://nexus-ia-holding.github.io/CamperSites-Pro/#descarga';
+const DEFAULT_FALLBACK_URL = 'https://camper.nexusaiholding.com/#descarga';
+const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.campersitespro';
+// Google Play prohíbe auto-descarga de binarios APK fuera de la tienda oficial
+const ALLOW_DIRECT_APK_SELF_DOWNLOAD = false;
 
 type UpdateListener = (info: ReleaseInfo) => void;
 
@@ -176,15 +179,23 @@ export class UpdateService {
   }
 
   /**
-   * Abre la descarga directa del APK o la página web de respaldo si falla el enlace
+   * Abre la página oficial de actualización o tienda de aplicaciones de forma segura
+   * (protegido contra descarga directa de APK para cumplir políticas de Google Play / App Store)
    */
   public static async openUpdateDownload(info: ReleaseInfo): Promise<void> {
-    const targetUrl = info.downloadUrl || info.fallbackUrl || DEFAULT_FALLBACK_URL;
+    const rawUrl = info.downloadUrl || info.fallbackUrl || DEFAULT_FALLBACK_URL;
+    const isDirectApk = /\.apk(\?.*)?$/i.test(rawUrl);
+    const safeUrl =
+      Platform.OS === 'ios' || (isDirectApk && !ALLOW_DIRECT_APK_SELF_DOWNLOAD)
+        ? info.fallbackUrl || (Platform.OS === 'android' ? PLAY_STORE_URL : DEFAULT_FALLBACK_URL)
+        : rawUrl;
+
     try {
-      await Linking.openURL(targetUrl);
+      await Linking.openURL(safeUrl);
     } catch {
-      if (info.fallbackUrl && info.fallbackUrl !== targetUrl) {
-        await Linking.openURL(info.fallbackUrl).catch(() => {});
+      const fallback = info.fallbackUrl || DEFAULT_FALLBACK_URL;
+      if (fallback !== safeUrl) {
+        await Linking.openURL(fallback).catch(() => {});
       }
     }
   }
@@ -204,13 +215,18 @@ export class UpdateService {
       return;
     }
 
+    const canDirectApk =
+      Platform.OS === 'android' &&
+      ALLOW_DIRECT_APK_SELF_DOWNLOAD &&
+      !/\.apk(\?.*)?$/i.test(info.downloadUrl || '');
+
     Alert.alert(
       `🚀 Actualización Disponible (v${info.version})`,
-      `${info.releaseNotes}\n\n¿Deseas descargar e instalar la actualización ahora?`,
+      `${info.releaseNotes}\n\n¿Deseas consultar las novedades y actualizar desde el canal oficial?`,
       [
         { text: 'Más tarde', style: 'cancel' },
         {
-          text: '⬇️ Descargar APK',
+          text: canDirectApk ? '⬇️ Actualizar App' : 'Ver actualización',
           onPress: () => {
             this.openUpdateDownload(info);
           },

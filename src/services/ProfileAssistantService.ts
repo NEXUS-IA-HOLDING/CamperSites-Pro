@@ -149,10 +149,10 @@ class ProfileAssistantService {
     },
   ];
 
-  getNextStep(
+  getNextStepWithIndex(
     currentStepIndex: number,
     currentData: Partial<VehicleProfileData>
-  ): ConversationStep | null {
+  ): { step: ConversationStep; index: number } | null {
     if (currentStepIndex >= this.steps.length) return null;
 
     let nextIndex = currentStepIndex + 1;
@@ -162,9 +162,16 @@ class ProfileAssistantService {
         nextIndex++;
         continue;
       }
-      return step;
+      return { step, index: nextIndex };
     }
     return null;
+  }
+
+  getNextStep(
+    currentStepIndex: number,
+    currentData: Partial<VehicleProfileData>
+  ): ConversationStep | null {
+    return this.getNextStepWithIndex(currentStepIndex, currentData)?.step ?? null;
   }
 
   getInitialStep(): ConversationStep {

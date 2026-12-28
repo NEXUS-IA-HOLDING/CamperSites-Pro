@@ -35,6 +35,12 @@ export const AppConfig = {
     ANON_KEY: SUPABASE_ANON_KEY || '',
   },
 
+  PAYMENTS: {
+    PAYPAL_PRO_URL: 'https://www.paypal.com/ncp/payment/PLB-X6QRMJUUEGNX',
+    PAYPAL_COFFEE_URL: 'https://www.paypal.com/ncp/payment/PLB-ALAYKCUSJDRK',
+    SUPPORT_EMAIL: 'campersites-pro@nexusaiholding.com',
+  },
+
   PLANS: {
     FREE: {
       id: 'free',
@@ -42,24 +48,37 @@ export const AppConfig = {
       price: 0,
       currency: 'EUR',
       features: [
-        'Rutas básicas',
-        'Límite de 5 rutas/día',
-        'Sin optimización IA avanzada',
+        'Mapa vectorial CARTO (día y noche)',
+        'Navegación GPS con perfil de vehículo y radares DGT',
+        'Hasta 5 rutas avanzadas al día',
+        'Incluye anuncios discretos',
       ],
     },
     PREMIUM: {
       id: 'premium',
-      name: 'Premium',
-      price: 9.99,
+      name: 'Pro Mensual',
+      price: 4.99,
       currency: 'EUR',
-      period: 'month',
+      period: 'mes',
       features: [
-        'Rutas ilimitadas',
-        'Optimización IA con perfil de vehículo',
-        'Evitar cuestas pronunciadas',
-        'Verificación de altura en tiempo real',
-        'Optimización de consumo',
-        'Soporte prioritario',
+        'Sin anuncios en toda la app',
+        'Rutas ilimitadas con altura/peso y 3 alternativas',
+        'Packs de zonas offline y planificador multi-destino',
+        'Copiloto IA y soporte prioritario',
+      ],
+    },
+    PREMIUM_ANNUAL: {
+      id: 'premium_annual',
+      name: 'Pro Anual',
+      price: 29.99,
+      currency: 'EUR',
+      period: 'año',
+      badge: 'AHORRA 50%',
+      features: [
+        'Todo lo incluido en Pro Mensual (2,50 €/mes)',
+        'Sin anuncios durante 12 meses completos',
+        'Mapas offline, rutas multi-destino y planificador',
+        'Soporte prioritario y acceso anticipado',
       ],
     },
   },

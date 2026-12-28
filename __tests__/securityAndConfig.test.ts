@@ -57,8 +57,11 @@ describe('CamperSites-Pro Security & Core Configuration', () => {
       expect(AppConfig.PLANS.FREE.currency).toBe('EUR');
 
       expect(AppConfig.PLANS.PREMIUM.id).toBe('premium');
-      expect(AppConfig.PLANS.PREMIUM.price).toBe(9.99);
+      expect(AppConfig.PLANS.PREMIUM.price).toBe(4.99);
       expect(AppConfig.PLANS.PREMIUM.currency).toBe('EUR');
+      expect(AppConfig.PLANS.PREMIUM_ANNUAL.id).toBe('premium_annual');
+      expect(AppConfig.PLANS.PREMIUM_ANNUAL.price).toBe(29.99);
+      expect(AppConfig.PLANS.PREMIUM_ANNUAL.currency).toBe('EUR');
     });
   });
 });

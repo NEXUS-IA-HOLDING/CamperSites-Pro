@@ -15,6 +15,7 @@ import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
 import { Logger } from '../utils/logger';
+import { VALID_ALERT_TYPES, AlertType } from './communityAlerts';
 
 // ============================================
 // 1. DEVICE FINGERPRINT (Anti-session-spoofing)
@@ -272,12 +273,8 @@ export function validateAlert(alert: {
   longitude: number;
   description?: string;
 }): { valid: boolean; error?: string } {
-  // Validar tipo
-  const validTypes = [
-    'CONTROL_POLICIAL', 'RADAR_MOVIL', 'ACCIDENTE', 'PELIGRO_VIA',
-    'VEHICULO_PARADO', 'OBRAS', 'ANIMAL_VIA', 'CONDICIONES_METEOROLOGICAS',
-  ];
-  if (!validTypes.includes(alert.type)) {
+  // Validar tipo frente al catálogo completo de AlertType (src/lib/communityAlerts.ts)
+  if (!VALID_ALERT_TYPES.includes(alert.type as AlertType)) {
     return { valid: false, error: 'Tipo de alerta no válido' };
   }
 
@@ -320,13 +317,65 @@ function simpleObfuscate(value: string): string {
   }).join('');
 }
 
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function encodeBase64Utf8(input: string): string {
+  const bytes = encodeURIComponent(input).replace(/%([0-9A-F]{2})/g, (_, hex) =>
+    String.fromCharCode(parseInt(hex, 16))
+  );
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b1 = bytes.charCodeAt(i);
+    const b2 = i + 1 < bytes.length ? bytes.charCodeAt(i + 1) : NaN;
+    const b3 = i + 2 < bytes.length ? bytes.charCodeAt(i + 2) : NaN;
+    const enc1 = b1 >> 2;
+    const enc2 = ((b1 & 3) << 4) | (isNaN(b2) ? 0 : b2 >> 4);
+    const enc3 = isNaN(b2) ? 64 : ((b2 & 15) << 2) | (isNaN(b3) ? 0 : b3 >> 6);
+    const enc4 = isNaN(b3) ? 64 : b3 & 63;
+    out +=
+      BASE64_CHARS.charAt(enc1) +
+      BASE64_CHARS.charAt(enc2) +
+      (enc3 === 64 ? '=' : BASE64_CHARS.charAt(enc3)) +
+      (enc4 === 64 ? '=' : BASE64_CHARS.charAt(enc4));
+  }
+  return out;
+}
+
+function decodeBase64Utf8(encoded: string): string {
+  const clean = encoded.replace(/[^A-Za-z0-9+/=]/g, '');
+  let binary = '';
+  for (let i = 0; i < clean.length; i += 4) {
+    const e1 = BASE64_CHARS.indexOf(clean.charAt(i));
+    const e2 = BASE64_CHARS.indexOf(clean.charAt(i + 1));
+    const c3 = clean.charAt(i + 2);
+    const c4 = clean.charAt(i + 3);
+    const e3 = c3 === '=' ? 64 : BASE64_CHARS.indexOf(c3);
+    const e4 = c4 === '=' ? 64 : BASE64_CHARS.indexOf(c4);
+    const b1 = (e1 << 2) | (e2 >> 4);
+    binary += String.fromCharCode(b1);
+    if (e3 !== 64 && e3 !== -1) {
+      const b2 = ((e2 & 15) << 4) | (e3 >> 2);
+      binary += String.fromCharCode(b2);
+    }
+    if (e4 !== 64 && e4 !== -1) {
+      const b3 = ((e3 & 3) << 6) | e4;
+      binary += String.fromCharCode(b3);
+    }
+  }
+  const pct = binary
+    .split('')
+    .map((ch) => `%${ch.charCodeAt(0).toString(16).padStart(2, '0')}`)
+    .join('');
+  return decodeURIComponent(pct);
+}
+
 // Guardar dato sensible (con ofuscación básica)
 // ADVERTENCIA: Esto NO es encriptación segura. Para tokens, passwords, etc.
 // usar expo-secure-store o soluciones nativas de keychain/keystore
 export async function secureStore(key: string, value: string): Promise<void> {
-  // Doble capa: ofuscación + base64
+  // Doble capa: ofuscación + base64 sin depender de Node Buffer en Hermes
   const obfuscated = simpleObfuscate(value);
-  const encoded = Buffer.from(obfuscated).toString('base64');
+  const encoded = encodeBase64Utf8(obfuscated);
   await AsyncStorage.setItem(SECURE_PREFIX + key, encoded);
 }
 
@@ -335,7 +384,7 @@ export async function secureRetrieve(key: string): Promise<string | null> {
   const encoded = await AsyncStorage.getItem(SECURE_PREFIX + key);
   if (!encoded) return null;
   try {
-    const decoded = Buffer.from(encoded, 'base64').toString('utf-8');
+    const decoded = decodeBase64Utf8(encoded);
     return simpleObfuscate(decoded); // La ofuscación XOR es reversible
   } catch (error) {
     Logger.warn('Security', 'Failed to retrieve secure data', error);

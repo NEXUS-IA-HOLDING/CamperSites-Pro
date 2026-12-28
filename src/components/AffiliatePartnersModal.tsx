@@ -66,7 +66,7 @@ export const AffiliatePartnersModal: React.FC<AffiliatePartnersModalProps> = ({
         <View style={styles.container}>
           {/* Header */}
           <View style={styles.header}>
-            <View>
+            <View style={{ flex: 1, marginRight: 10 }}>
               <Text style={styles.headerTitle}>🚐 Ventajas & Descuentos de Afiliados</Text>
               <Text style={styles.headerSubtitle}>
                 Acuerdos exclusivos en GLP, Ferries y Seguros Camper para usuarios Pro
@@ -78,7 +78,11 @@ export const AffiliatePartnersModal: React.FC<AffiliatePartnersModalProps> = ({
           </View>
 
           {/* Categorías */}
-          <View style={styles.categoriesBar}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.categoriesScroll}
+            contentContainerStyle={styles.categoriesBar}>
             <TouchableOpacity
               style={[styles.catChip, selectedCategory === 'all' && styles.catChipActive]}
               onPress={() => setSelectedCategory('all')}>
@@ -118,7 +122,7 @@ export const AffiliatePartnersModal: React.FC<AffiliatePartnersModalProps> = ({
                 Seguros Camper
               </Text>
             </TouchableOpacity>
-          </View>
+          </ScrollView>
 
           {/* Lista de Afiliados */}
           <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
@@ -126,7 +130,7 @@ export const AffiliatePartnersModal: React.FC<AffiliatePartnersModalProps> = ({
               <View key={p.id} style={styles.card}>
                 {p.limitedTimeOffer && (
                   <View style={styles.limitedTimeBanner}>
-                    <Icon name="tag-percent-outline" size={13} color="#F59E0B" style={{ marginRight: 4 }} />
+                    <Icon name="sale" size={13} color="#F59E0B" style={{ marginRight: 4 }} />
                     <Text style={styles.limitedTimeText}>
                       20% de Descuento Exclusivo con este Código
                     </Text>
@@ -238,12 +242,16 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: '#1E293B',
   },
-  categoriesBar: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+  categoriesScroll: {
+    flexGrow: 0,
     borderBottomWidth: 1,
     borderBottomColor: '#1E293B',
+  },
+  categoriesBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
   },
   catChip: {
     flexDirection: 'row',

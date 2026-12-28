@@ -17,6 +17,7 @@ import {
   ActivityIndicator,
   Image,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
@@ -29,15 +30,12 @@ import {
   registerSession,
   logSecurityEvent,
 } from '../lib/security';
-import { activateAdminByCode } from '../lib/adminAuth';
+import { validateAdminCode, activateAdminMode } from '../lib/adminAuth';
 
 type AuthMode = 'login' | 'register';
 
-// ⚠️ IMPORTANTE: El código maestro debe configurarse vía variable de entorno
-// NO poner códigos reales en el código fuente
-const MASTER_ADMIN_CODE = process.env.EXPO_PUBLIC_MASTER_ADMIN_CODE || '';
-
 export default function AuthScreen({ onAuthSuccess }: { onAuthSuccess: () => void }) {
+  const insets = useSafeAreaInsets();
   const [mode, setMode] = useState<AuthMode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -99,26 +97,29 @@ export default function AuthScreen({ onAuthSuccess }: { onAuthSuccess: () => voi
     try {
       const cleanEmail = sanitizeInput(email.trim(), 254);
 
-      const { error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
         password,
       });
 
-      if (error) {
-        // Log intento fallido
+      if (error || !data?.session || !data?.user) {
+        // Log intento fallido (fail-closed ante respuesta mock o sin sesión)
         logSecurityEvent('login_failed', { email: cleanEmail });
 
-        if (error.message.includes('Invalid login credentials')) {
+        const errMsg = error?.message || '';
+        if (errMsg.includes('Invalid login credentials')) {
           Alert.alert('Error', 'Email o contraseña incorrectos');
         } else {
-          Alert.alert('Error', error.message);
+          Alert.alert(
+            'Error',
+            errMsg || 'No se pudo iniciar sesión (sesión no verificada). Puedes continuar sin cuenta en modo invitado.'
+          );
         }
         return;
       }
 
-      // Login exitoso: registrar sesión + persistencia local para segundo plano
+      // Login exitoso: registrar sesión local (onboarding se completa al finalizar Plan + Vehículo)
       await AsyncStorage.setItem('@camper_session_active', 'true');
-      await AsyncStorage.setItem('@camper_onboarding_completed', 'true');
       await registerSession();
       logSecurityEvent('login_success', { email: cleanEmail });
 
@@ -135,49 +136,49 @@ export default function AuthScreen({ onAuthSuccess }: { onAuthSuccess: () => voi
     setLoading(true);
 
     try {
-      // Verificar si el código de referido es el código maestro de admin
-      let isAdmin = false;
-      if (referralCode.trim() === MASTER_ADMIN_CODE) {
-        isAdmin = true;
+      const cleanReferral = sanitizeInput(referralCode.trim(), 50);
+
+      // Verificación criptográfica explícita solo si se introduce un código no vacío (>= 8 caracteres)
+      let verifiedAdminLevel: 'master' | 'test' | 'support' | undefined;
+      if (cleanReferral.length >= 8) {
+        const adminCheck = await validateAdminCode(cleanReferral);
+        if (adminCheck.valid && adminCheck.adminLevel) {
+          verifiedAdminLevel = adminCheck.adminLevel;
+        }
       }
 
-      const { error } = await supabase.auth.signUp({
+      const { data, error } = await supabase.auth.signUp({
         email: email.trim(),
         password,
         options: {
           data: {
             display_name: displayName.trim(),
-            referral_code: sanitizeInput(referralCode.trim(), 50),
-            is_admin: isAdmin,
-            plan: isAdmin ? 'premium' : 'free',
+            referral_code: cleanReferral,
+            is_admin: false,
+            plan: 'free',
           },
         },
       });
 
-      if (error) {
-        if (error.message.includes('already registered')) {
+      if (error || !data?.user) {
+        const errMsg = error?.message || 'No se pudo crear la cuenta sin conexión al servidor.';
+        if (errMsg.includes('already registered')) {
           Alert.alert('Error', 'Este email ya está registrado. Inicia sesión.');
         } else {
-          Alert.alert('Error', error.message);
+          Alert.alert('Error', errMsg);
         }
         return;
       }
 
-      // Si es admin, activar la sesión de administrador automáticamente
-      if (isAdmin) {
-        await activateAdminByCode(MASTER_ADMIN_CODE);
-        Alert.alert(
-          '¡Cuenta de Administrador Creada!',
-          'Tienes acceso completo a todas las funcionalidades. Revisa tu email para confirmar tu cuenta.',
-          [{ text: 'OK', onPress: () => setMode('login') }],
-        );
-      } else {
-        Alert.alert(
-          '¡Cuenta creada!',
-          'Revisa tu email para confirmar tu cuenta.',
-          [{ text: 'OK', onPress: () => setMode('login') }],
-        );
+      if (verifiedAdminLevel) {
+        await activateAdminMode(verifiedAdminLevel);
       }
+
+      Alert.alert(
+        '¡Cuenta creada!',
+        'Revisa tu email para confirmar tu cuenta.',
+        [{ text: 'OK', onPress: () => setMode('login') }],
+      );
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Error de conexión');
     } finally {
@@ -195,7 +196,6 @@ export default function AuthScreen({ onAuthSuccess }: { onAuthSuccess: () => voi
 
   const handleSkip = async () => {
     await AsyncStorage.setItem('@camper_session_active', 'true');
-    await AsyncStorage.setItem('@camper_onboarding_completed', 'true');
     onAuthSuccess();
   };
 
@@ -210,7 +210,10 @@ export default function AuthScreen({ onAuthSuccess }: { onAuthSuccess: () => voi
         resizeMode="contain"
       />
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingTop: Math.max(insets.top + 16, 40), paddingBottom: Math.max(insets.bottom + 24, 40) },
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled">
         {/* Logo oficial y título */}
@@ -304,7 +307,7 @@ export default function AuthScreen({ onAuthSuccess }: { onAuthSuccess: () => voi
                 />
                 <TextInput
                   style={styles.input}
-                  placeholder="Código de amigo o admin"
+                  placeholder="Código de amigo o invitación"
                   placeholderTextColor={theme.colors.text.hint}
                   value={referralCode}
                   onChangeText={setReferralCode}
@@ -313,8 +316,7 @@ export default function AuthScreen({ onAuthSuccess }: { onAuthSuccess: () => voi
                 />
               </View>
               <Text style={styles.inputHint}>
-                ¿Tienes un código de administrador? Ingrésalo aquí para acceso
-                completo.
+                Opcional: introduce tu código de referido si un amigo te ha invitado.
               </Text>
             </View>
           )}

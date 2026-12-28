@@ -33,6 +33,26 @@ export type AlertType =
   | 'VIA_ESTRECHA_CAMPER'
   | 'ZONA_INSEGURA';
 
+export const VALID_ALERT_TYPES: readonly AlertType[] = [
+  'CONTROL_POLICIAL',
+  'RADAR_MOVIL',
+  'ACCIDENTE',
+  'PELIGRO_VIA',
+  'VEHICULO_PARADO',
+  'OBRAS',
+  'ANIMAL_VIA',
+  'CONDICIONES_METEOROLOGICAS',
+  'TRAFICO_DENSO',
+  'NIEBLA',
+  'LLUVIA_INTENSA',
+  'ATASCO',
+  'OBJETO_CALZADA',
+  'CARRETERA_MAL_ESTADO',
+  'BARRERA_ALTURA',
+  'VIA_ESTRECHA_CAMPER',
+  'ZONA_INSEGURA',
+];
+
 export type AlertSeverity = 'BAJA' | 'MEDIA' | 'ALTA' | 'CRITICA';
 export type AlertStatus = 'ACTIVE' | 'EXPIRED' | 'FAKE' | 'CONFIRMED';
 export type TrustLevel = 'NOVATO' | 'EXPLORADOR' | 'GUARDIAN' | 'VETERANO' | 'LEYENDA';

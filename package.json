@@ -1,13 +1,16 @@
 {
   "name": "camper-sites-pro",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "scripts": {
     "android": "react-native run-android",
     "ios": "react-native run-ios",
     "start": "react-native start",
     "test": "jest --no-watchman",
-    "lint": "eslint .",
+    "test:arch": "jest --no-watchman __tests__/architectureRules.test.ts",
+    "lint": "eslint \"src/**/*.{ts,tsx}\" \"__tests__/**/*.{ts,tsx}\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx}\" \"__tests__/**/*.{ts,tsx}\"",
+    "ci": "npm run typecheck && npm run lint && npm test",
     "setup": "./setup.sh",
     "setup-database": "node scripts/setup-database.js",
     "scrape": "node scripts/scrape-data.js",

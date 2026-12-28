@@ -10,7 +10,7 @@
  * 5. Mapas offline y visualización
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   StyleSheet,
   View,
@@ -22,7 +22,10 @@ import {
   TextInput,
   Modal,
   Image,
+  Linking,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CamperSitesTheme as theme } from '../theme';
@@ -30,12 +33,10 @@ import { VEHICLE_CURSORS, VehicleCursorType, AudioAlertMode } from '../types/ass
 import {
   AudioAlertService,
   VoicePreferences,
-  VoiceNotificationLevel,
-  DEFAULT_VOICE_PREFERENCES,
 } from '../services/AudioAlertService';
 import { CockpitNightModeService, CockpitThemeMode } from '../services/CockpitNightModeService';
 import { OfflineVaultManager } from '../components/OfflineVaultManager';
-import { UpdateService } from '../services/UpdateService';
+import { UpdateService, CURRENT_VERSION } from '../services/UpdateService';
 import {
   languageService,
   SUPPORTED_LANGUAGES,
@@ -46,6 +47,12 @@ import {
   RouteHistorySettings,
 } from '../services/RouteHistoryService';
 import { AdminDashboardModal, AdminTab } from '../components/AdminDashboardModal';
+import { adminService } from '../services/AdminService';
+import {
+  VehiclePersistenceService,
+  parseDecimalDimension,
+  buildDimensionsFromConfig,
+} from '../services/VehiclePersistenceService';
 
 const VEHICLE_STORAGE_KEY = '@camper_vehicle_config';
 const PREFERENCES_STORAGE_KEY = '@camper_driving_preferences';
@@ -84,6 +91,7 @@ const VEHICLE_TYPES = [
 ];
 
 export default function ConfigScreen() {
+  const insets = useSafeAreaInsets();
   const [vehicleConfig, setVehicleConfig] = useState<VehicleConfig>({
     type: '', height: '', width: '', length: '', weight: '', axles: '2',
     fuelType: 'diesel', rangeKm: '', tankCapacity: '', avgConsumption: '',
@@ -120,6 +128,7 @@ export default function ConfigScreen() {
     saveCustomWaypoints: true,
   });
   const [historyCount, setHistoryCount] = useState<number>(0);
+  const [isAdminAuthorized, setIsAdminAuthorized] = useState<boolean>(false);
   const [showAdminModal, setShowAdminModal] = useState<boolean>(false);
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('servers');
 
@@ -130,14 +139,32 @@ export default function ConfigScreen() {
     AsyncStorage.setItem('@camper_voice_preferences', JSON.stringify(updated)).catch(() => {});
   };
 
+  const checkAdminAuth = useCallback(async () => {
+    try {
+      const authCheck = await adminService.verifyAdminAccess();
+      setIsAdminAuthorized(authCheck.authorized);
+    } catch {
+      setIsAdminAuthorized(false);
+    }
+  }, []);
+
   useEffect(() => {
-    loadVehicleConfig();
-    loadDrivingPreferences();
-    loadVehicleCursor();
-    loadHistoryConfig();
     const unsub = languageService.subscribe(l => setCurrentLang(l));
     return () => unsub();
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadVehicleConfig();
+      loadDrivingPreferences();
+      loadVehicleCursor();
+      loadHistoryConfig();
+      checkAdminAuth();
+      AudioAlertService.hydratePreferences().then(() => {
+        setVoicePrefs(AudioAlertService.getVoicePreferences());
+      });
+    }, [checkAdminAuth])
+  );
 
   const loadHistoryConfig = async () => {
     try {
@@ -171,10 +198,42 @@ export default function ConfigScreen() {
 
   const saveVehicleConfig = async (config: VehicleConfig) => {
     try {
-      await AsyncStorage.setItem(VEHICLE_STORAGE_KEY, JSON.stringify(config));
-      setVehicleConfig(config);
+      const parsedHeight = parseDecimalDimension(config.height, NaN);
+      const parsedWidth = parseDecimalDimension(config.width, NaN);
+      const parsedLength = parseDecimalDimension(config.length, NaN);
+      const parsedWeight = parseDecimalDimension(config.weight, 3500);
+
+      if (
+        !Number.isFinite(parsedHeight) || parsedHeight < 1.0 || parsedHeight > 4.6 ||
+        !Number.isFinite(parsedWidth) || parsedWidth < 0.6 || parsedWidth > 2.8 ||
+        !Number.isFinite(parsedLength) || parsedLength < 1.5 || parsedLength > 18.5
+      ) {
+        Alert.alert(
+          'Medidas inválidas',
+          'Introduce valores numéricos válidos (usa punto o coma decimal).\nAltura: 1.0–4.6 m · Ancho: 0.6–2.8 m · Largo: 1.5–18.5 m'
+        );
+        return;
+      }
+
+      const normalizedConfig: VehicleConfig = {
+        ...config,
+        height: parsedHeight.toFixed(2),
+        width: parsedWidth.toFixed(2),
+        length: parsedLength.toFixed(2),
+        weight: Math.round(parsedWeight).toString(),
+      };
+
+      const dims = buildDimensionsFromConfig(normalizedConfig);
+      await VehiclePersistenceService.saveMasterState({
+        vehicleConfig: normalizedConfig,
+        dimensions: dims,
+      });
+      setVehicleConfig(normalizedConfig);
       setShowVehicleModal(false);
-      Alert.alert('¡Guardado!', 'Ficha técnica actualizada correctamente.');
+      Alert.alert(
+        '¡Guardado!',
+        `Ficha técnica actualizada (${normalizedConfig.height}m alto × ${normalizedConfig.length}m largo) y sincronizada con el motor de rutas.`
+      );
     } catch (e) {
       Alert.alert('Error', 'No se pudo guardar la configuración.');
     }
@@ -190,6 +249,8 @@ export default function ConfigScreen() {
         if (p.clearanceAlertDistance) setClearanceDistance(p.clearanceAlertDistance);
         if (p.audioMode) setAudioAlertMode(p.audioMode);
         if (p.tachographWarningsEnabled !== undefined) setTachographEnabled(p.tachographWarningsEnabled);
+        if (p.soundEnabled !== undefined) setSoundEnabled(p.soundEnabled);
+        if (p.notificationsEnabled !== undefined) setNotificationsEnabled(p.notificationsEnabled);
       }
     } catch (e) {}
   };
@@ -202,6 +263,8 @@ export default function ConfigScreen() {
       await AsyncStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(updated));
       if (key === 'audioMode') {
         AudioAlertService.setAudioMode(value);
+      } else if (key === 'soundEnabled') {
+        AudioAlertService.setAudioMode(value ? audioAlertMode : 'silent_visual');
       }
     } catch (e) {}
   };
@@ -238,7 +301,7 @@ export default function ConfigScreen() {
   return (
     <View style={styles.container}>
       {/* Header con Logo Oficial de la App */}
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 24) }]}>
         <View style={styles.headerRow}>
           <Image
             source={require('../assets/images/logo.png')}
@@ -252,7 +315,10 @@ export default function ConfigScreen() {
         </View>
       </View>
 
-      <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 108 }]}
+        showsVerticalScrollIndicator={false}>
 
         {/* 1. SECCIÓN VEHÍCULO & FICHA TÉCNICA */}
         <View style={styles.section}>
@@ -447,9 +513,14 @@ export default function ConfigScreen() {
                 style={styles.testVoiceBtn}
                 activeOpacity={0.8}
                 onPress={() => {
-                  AudioAlertService.speak(
-                    'Sistema de voz Cockpit CamperSites Pro verificado. Radar fijo a quinientos metros, límite noventa. Conducción asistida activa.'
-                  );
+                  if (!AudioAlertService.isNativeVoiceAvailable()) {
+                    Alert.alert(
+                      'Voz nativa no disponible',
+                      'En este dispositivo no hay motor TTS nativo activo. Los avisos seguirán funcionando con alertas visuales en HUD y vibración háptica.'
+                    );
+                    return;
+                  }
+                  AudioAlertService.playTestVoice();
                 }}>
                 <Icon name="account-voice" size={18} color="#0284C7" />
                 <Text style={styles.testVoiceBtnText}>🔊 Probar Locución Cockpit por Altavoz</Text>
@@ -789,33 +860,55 @@ export default function ConfigScreen() {
           </View>
         </View>
 
-        {/* 5.5 CENTRO DE MANDO ADMIN Y SOPORTE EN TIEMPO REAL */}
+        {/* 5.5 CENTRO DE MANDO ADMIN (ESTRICTAMENTE AUTORIZADO) Y SOPORTE */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>🛡️ Panel de Admin y Estado de Servidores</Text>
-          <TouchableOpacity
-            style={[styles.card, { borderColor: '#F59E0B', borderWidth: 1.5 }]}
-            onPress={() => {
-              setAdminInitialTab('servers');
-              setShowAdminModal(true);
-            }}
-            activeOpacity={0.75}>
-            <View style={[styles.iconPod, { backgroundColor: '#F59E0B20' }]}>
-              <Icon name="shield-crown" size={24} color="#F59E0B" />
-            </View>
-            <View style={{ flex: 1, marginLeft: 12 }}>
-              <Text style={styles.cardTitle}>Abrir Panel de Administración (Tiempo Real)</Text>
-              <Text style={styles.cardSubtitle}>
-                Estado de servidores en vivo, latencia, incidencias de usuarios, KPIs y finanzas
-              </Text>
-            </View>
-            <Icon name="chevron-right" size={22} color="#F59E0B" />
-          </TouchableOpacity>
+          <Text style={styles.sectionTitle}>
+            {isAdminAuthorized ? '🛡️ Panel de Admin y Soporte' : '🆘 Soporte y Reporte de Incidencias'}
+          </Text>
+          {isAdminAuthorized && (
+            <TouchableOpacity
+              style={[styles.card, { borderColor: '#F59E0B', borderWidth: 1.5, marginBottom: 10 }]}
+              onPress={() => {
+                setAdminInitialTab('servers');
+                setShowAdminModal(true);
+              }}
+              activeOpacity={0.75}>
+              <View style={[styles.iconPod, { backgroundColor: '#F59E0B20' }]}>
+                <Icon name="shield-crown" size={24} color="#F59E0B" />
+              </View>
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <Text style={styles.cardTitle}>Abrir Panel de Administración (Tiempo Real)</Text>
+                <Text style={styles.cardSubtitle}>
+                  Estado de servidores en vivo, latencia, incidencias de usuarios, KPIs y finanzas
+                </Text>
+              </View>
+              <Icon name="chevron-right" size={22} color="#F59E0B" />
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity
-            style={[styles.card, { marginTop: 10 }]}
+            style={styles.card}
             onPress={() => {
-              setAdminInitialTab('incidents');
-              setShowAdminModal(true);
+              if (isAdminAuthorized) {
+                setAdminInitialTab('incidents');
+                setShowAdminModal(true);
+              } else {
+                Alert.alert(
+                  '🆘 Soporte e Incidencias',
+                  '¿Deseas enviar un reporte técnico o de gálibo al equipo de soporte de CamperSites Pro?',
+                  [
+                    { text: 'Cancelar', style: 'cancel' },
+                    {
+                      text: 'Enviar por Email',
+                      onPress: () => {
+                        Linking.openURL(
+                          'mailto:contacto@nexusaiholding.com?subject=Incidencia%20CamperSites%20Pro'
+                        ).catch(() => {});
+                      },
+                    },
+                  ]
+                );
+              }
             }}
             activeOpacity={0.75}>
             <View style={[styles.iconPod, { backgroundColor: '#EF444418' }]}>
@@ -824,7 +917,7 @@ export default function ConfigScreen() {
             <View style={{ flex: 1, marginLeft: 12 }}>
               <Text style={styles.cardTitle}>Reportar Problema, Incidencia o Alerta SOS</Text>
               <Text style={styles.cardSubtitle}>
-                Envía un reporte inmediato al Centro de Mando si detectas un fallo o peligro
+                Envía un reporte inmediato al equipo técnico si detectas un fallo o peligro
               </Text>
             </View>
             <Icon name="chevron-right" size={22} color="#94A3B8" />
@@ -836,7 +929,7 @@ export default function ConfigScreen() {
           <Text style={styles.sectionTitle}>🗺️ Mapas Offline y Rendimiento</Text>
           <TouchableOpacity style={styles.card} onPress={() => setShowOfflineModal(true)} activeOpacity={0.7}>
             <View style={[styles.iconPod, { backgroundColor: '#0284C715' }]}>
-              <Icon name="map-down" size={24} color="#0284C7" />
+              <Icon name="cloud-download" size={24} color="#0284C7" />
             </View>
             <View style={{ flex: 1, marginLeft: 12 }}>
               <Text style={styles.cardTitle}>Descargar Mapas para Navegación Offline</Text>
@@ -858,7 +951,7 @@ export default function ConfigScreen() {
             </View>
             <View style={{ flex: 1, marginLeft: 12 }}>
               <Text style={styles.cardTitle}>Buscar Actualizaciones Ahora</Text>
-              <Text style={styles.cardSubtitle}>Versión instalada: v1.0.0 • Cartografía y radares DGT</Text>
+              <Text style={styles.cardSubtitle}>Versión instalada: v{CURRENT_VERSION} • Cartografía y radares DGT</Text>
             </View>
             <Icon name="chevron-right" size={22} color="#94A3B8" />
           </TouchableOpacity>
@@ -869,13 +962,19 @@ export default function ConfigScreen() {
       {/* ============================================ */}
       {/* MODAL CONFIGURACIÓN TÉCNICA VEHÍCULO */}
       {/* ============================================ */}
-      <Modal visible={showVehicleModal} animationType="slide" transparent={true}>
+      <Modal
+        visible={showVehicleModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowVehicleModal(false)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>🚐 Ficha Técnica del Vehículo</Text>
-              <TouchableOpacity onPress={() => setShowVehicleModal(false)}>
-                <Icon name="close" size={24} color="#334155" />
+              <TouchableOpacity
+                onPress={() => setShowVehicleModal(false)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <Icon name="close" size={24} color="#CBD5E1" />
               </TouchableOpacity>
             </View>
 
@@ -904,6 +1003,7 @@ export default function ConfigScreen() {
                 value={tempVehicle.name}
                 onChangeText={t => setTempVehicle({ ...tempVehicle, name: t })}
                 placeholder="Ej. Mi Camper Fiat ARCA"
+                placeholderTextColor="#64748B"
               />
 
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
@@ -915,6 +1015,7 @@ export default function ConfigScreen() {
                     onChangeText={t => setTempVehicle({ ...tempVehicle, height: t })}
                     keyboardType="numeric"
                     placeholder="2.80"
+                    placeholderTextColor="#64748B"
                   />
                 </View>
                 <View style={{ flex: 1 }}>
@@ -925,6 +1026,7 @@ export default function ConfigScreen() {
                     onChangeText={t => setTempVehicle({ ...tempVehicle, width: t })}
                     keyboardType="numeric"
                     placeholder="2.10"
+                    placeholderTextColor="#64748B"
                   />
                 </View>
                 <View style={{ flex: 1 }}>
@@ -935,6 +1037,7 @@ export default function ConfigScreen() {
                     onChangeText={t => setTempVehicle({ ...tempVehicle, length: t })}
                     keyboardType="numeric"
                     placeholder="6.40"
+                    placeholderTextColor="#64748B"
                   />
                 </View>
               </View>
@@ -948,6 +1051,7 @@ export default function ConfigScreen() {
                     onChangeText={t => setTempVehicle({ ...tempVehicle, weight: t })}
                     keyboardType="numeric"
                     placeholder="3500"
+                    placeholderTextColor="#64748B"
                   />
                 </View>
                 <View style={{ flex: 1 }}>
@@ -958,6 +1062,7 @@ export default function ConfigScreen() {
                     onChangeText={t => setTempVehicle({ ...tempVehicle, axles: t })}
                     keyboardType="numeric"
                     placeholder="2"
+                    placeholderTextColor="#64748B"
                   />
                 </View>
               </View>
@@ -979,11 +1084,11 @@ export default function ConfigScreen() {
 
       {/* Modal Bóveda de Puntos y Mapas Offline */}
       <Modal visible={showOfflineModal} animationType="slide" onRequestClose={() => setShowOfflineModal(false)}>
-        <View style={{ flex: 1, backgroundColor: '#FFFFFF', paddingTop: 48 }}>
+        <View style={{ flex: 1, backgroundColor: '#FFFFFF', paddingTop: Math.max(insets.top + 12, 24) }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: '#EEE' }}>
             <View>
               <Text style={{ fontSize: 18, fontWeight: '800', color: '#0F172A' }}>🗺️ Bóveda de Puntos Offline</Text>
-              <Text style={{ fontSize: 12, fontWeight: '600', color: '#0284C7' }}>Rival de Park4Night Pro & Sygic Truck</Text>
+              <Text style={{ fontSize: 12, fontWeight: '600', color: '#0284C7' }}>Áreas camper, agua, vaciado y pernocta sin cobertura</Text>
             </View>
             <TouchableOpacity onPress={() => setShowOfflineModal(false)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
               <Icon name="close" size={24} color="#333" />
@@ -993,12 +1098,14 @@ export default function ConfigScreen() {
         </View>
       </Modal>
 
-      {/* Modal Centro de Mando Admin en Tiempo Real */}
-      <AdminDashboardModal
-        visible={showAdminModal}
-        initialTab={adminInitialTab}
-        onClose={() => setShowAdminModal(false)}
-      />
+      {/* Modal Centro de Mando Admin en Tiempo Real (solo renderizado si autorizado) */}
+      {isAdminAuthorized && (
+        <AdminDashboardModal
+          visible={showAdminModal}
+          initialTab={adminInitialTab}
+          onClose={() => setShowAdminModal(false)}
+        />
+      )}
     </View>
   );
 }

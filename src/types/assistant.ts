@@ -90,7 +90,7 @@ export const VEHICLE_CURSORS: Record<VehicleCursorType, VehicleCursorConfig> = {
     type: 'overland_4x4',
     label: '4x4 Overlanding Off-Road',
     subtitle: 'Todo terreno con baca, rueda trasera y LED',
-    icon: 'jeep',
+    icon: 'jeepney',
     badge: '🚙',
     color: '#84CC16',
     haloColor: 'rgba(132, 204, 22, 0.4)',

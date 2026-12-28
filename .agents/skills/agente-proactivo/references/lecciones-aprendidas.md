@@ -122,3 +122,21 @@ Este documento registra los fallos encontrados durante el ciclo de vida del proy
 * **Problema:** Superposición de iconos de satélite, 3D, brújula y botones de reporte en la columna derecha de la pantalla.
   * **Causa Raíz:** Múltiples componentes (`floatingModeSelector`, `quickReportFloatingBtn` y `MapControlDock`) posicionados de forma absoluta fija en `right: 14` con alturas fijas que colisionaban entre sí en pantallas estándar.
   * **Solución Permanente:** Retirar botones flotantes redundantes y centralizar todas las utilidades camper (diésel/GLP, nivelador, pernocta, telemetría, medidas, copiloto y demo) dentro de un único botón compacto con flyout desplegable (`Herramientas Camper`), manteniendo la columna en menos de 5 botones limpios y bien espaciados.
+
+---
+
+## 13. Mapas Vectoriales CARTO, Capas MapLibre Android, POIs Bajo Demanda y Arquitectura Anti-Deuda (v2.2.0)
+
+* **Problema:** El mapa principal se veía como un lienzo gris vacío en modo noche (`World_Dark_Gray_Base`), y OpenFreeMap (`tiles.openfreemap.org`) devolvía HTTP 404 en fuentes concatenadas de MapLibre Android (`Open Sans Regular,Arial Unicode MS Regular/...pbf`), dejando calles y etiquetas en crema liso sin rotular.
+  * **Solución Permanente:** Usar estilos vectoriales **CARTO Voyager GL** (`day`) y **CARTO Dark Matter GL** (`dark`), añadir `glyphs: CARTO_GLYPHS_URL` a los estilos raster inline (`satellite`, `hybrid`, `topo`), y fijar `textFont: ['Montserrat SemiBold', 'Open Sans Bold', 'Noto Sans Regular']` en cualquier `SymbolLayer` personalizado.
+* **Problema:** En MapLibre Android v10.4.2, usar `belowLayerID` hacia una capa todavía no montada rompía la inserción de rutas alternativas, `circleColor: ['get', 'color']` era ignorado silenciosamente dejando invisibles los puntos no agrupados, y `<MapLibreGL.MarkerView>` sin dimensiones fijas se estiraba a todo lo ancho de la pantalla (`~1080px`).
+  * **Solución Permanente:**
+    1. Montar `alt-routes-source` estrictamente antes que `route-source` en JSX sin `belowLayerID` adelantados.
+    2. En `CircleLayer`, pasar siempre colores hex literales o expresiones `match` válidas (`activePoiCircleColor`) y montar `locations-source` condicionalmente cuando `filteredLocations.length > 0`.
+    3. En cualquier `<MapLibreGL.MarkerView>` Android, fijar `width` y `height` explícitos en el hijo directo para mantener píldoras flotantes compactas por encima de los `LineLayer`.
+* **Problema:** Mapa saturado con decenas de pines/radares en reposo, bloqueo de `overpass-api.de` (ban permanente) y HTTP `403` en `photon.komoot.io` por el `User-Agent` por defecto de OkHttp (`okhttp/4.x`).
+  * **Solución Permanente:**
+    1. Arrancar siempre `activeFilterId` en `'clean'` (`🗺️ Mapa Limpio`) ocultando pines/radares/alertas en reposo hasta que el usuario active un filtro o conduzca.
+    2. Consultar POIs bajo demanda (`OverpassPoiService.ts`) contra **Nominatim** (`viewbox` + `bounded=1`) con `User-Agent` explícito (`CamperSitesPro/2.2.0 (...)`), combinando en gasolineras los datos oficiales de **MITECO** (`FuelPriceService`).
+* **Problema:** Tarjetas emergentes rígidas que tapaban las 3 rutas y ANRs en emulador por tormenta de re-renders GPS en parado + demonio Gradle abierto.
+  * **Solución Permanente:** Incorporar `Animated` + `PanResponder` en `cleanDestinationCard`, `CockpitLocationDetailSheet` y `MarkedPointDetailSheet` para minimizar y arrastrar libremente, ocultar `floatingRecenterBtn` con ficha abierta, filtrar actualizaciones GPS en reposo, ejecutar `./gradlew --stop` tras compilar, y mantener ADRs en `docs/adr/` + skill `.agents/skills/cero-deuda-tecnica/SKILL.md` + tests en `__tests__/architectureRules.test.ts` protegidos por `npm run ci`.

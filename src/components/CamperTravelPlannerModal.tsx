@@ -29,6 +29,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   camperTravelPlannerService,
   TravelPlan,
@@ -104,9 +105,46 @@ export const CamperTravelPlannerModal: React.FC<Props> = ({
   const handleSetAsActive = async (plan: TravelPlan) => {
     await camperTravelPlannerService.setActivePlan(plan.id);
     setActivePlanId(plan.id);
+    const firstStage = plan.stages?.[0];
+    const firstOvernight = firstStage?.overnight ?? (firstStage as any)?.overnightSpot;
+    const coords = firstOvernight?.coordinates || firstStage?.stops?.[0]?.coordinates;
+
+    if (firstStage && coords) {
+      Alert.alert(
+        '¡Viaje Activado!',
+        `"${plan.title}" es ahora tu viaje activo. ¿Quieres ir directamente a la Etapa 1 en el mapa?`,
+        [
+          { text: 'Solo Guardar', style: 'cancel' },
+          {
+            text: 'Ver Etapa 1 en Mapa',
+            onPress: async () => {
+              if (onStartNavigation) {
+                onStartNavigation(firstStage.startCity, firstStage.endCity, coords);
+              } else {
+                await AsyncStorage.setItem(
+                  '@campersites_jump_to_location',
+                  JSON.stringify({
+                    id: `plan_${plan.id}_stage_1`,
+                    name: `${firstStage.endCity} (${plan.title})`,
+                    latitude: coords[1],
+                    longitude: coords[0],
+                    category: 'AREA_SERVICIOS',
+                    address: firstOvernight?.address || firstStage.endCity,
+                    _autoCalculateRoute: false,
+                  })
+                ).catch(() => {});
+              }
+              onClose();
+            },
+          },
+        ]
+      );
+      return;
+    }
+
     Alert.alert(
       '¡Viaje Activado!',
-      `"${plan.title}" es ahora tu viaje activo. Las etapas y paradas se sincronizarán con el mapa de cabina.`,
+      `"${plan.title}" es ahora tu viaje activo.`,
       [{ text: 'Entendido' }]
     );
   };
@@ -171,7 +209,7 @@ export const CamperTravelPlannerModal: React.FC<Props> = ({
       const partner = affiliatePartnerService.getPartnerById('iati_escapadas_camper');
       if (partner) affiliatePartnerService.openPartner(partner);
     } else if (action.type === 'book_ferry') {
-      const partner = affiliatePartnerService.getPartnerById('balearia_ferries_camper');
+      const partner = affiliatePartnerService.getPartnerById('balearia_camper_ferry');
       if (partner) affiliatePartnerService.openPartner(partner);
     } else if (action.type === 'refill_lpg') {
       const partner = affiliatePartnerService.getPartnerById('repsol_waylet_glp');
@@ -331,47 +369,53 @@ export const CamperTravelPlannerModal: React.FC<Props> = ({
                   )}
 
                   {/* Pernocta de la noche */}
-                  <View style={styles.overnightBox}>
-                    <View style={styles.overnightHeader}>
-                      <Icon name="bed-king-outline" size={20} color="#818CF8" />
-                      <Text style={styles.overnightTitle}>Lugar de Pernocta</Text>
-                      <View
-                        style={[
-                          styles.priceTag,
-                          stage.overnight.pricePerNight === 0 && styles.freePriceTag,
-                        ]}>
-                        <Text style={styles.priceTagText}>
-                          {stage.overnight.pricePerNight === 0
-                            ? 'GRATIS'
-                            : `${stage.overnight.pricePerNight} €/noche`}
-                        </Text>
-                      </View>
-                    </View>
-                    <Text style={styles.overnightName}>{stage.overnight.name}</Text>
-                    <Text style={styles.overnightAddress}>{stage.overnight.address}</Text>
+                  {(() => {
+                    const overnight = stage.overnight ?? (stage as any).overnightSpot;
+                    if (!overnight) return null;
+                    return (
+                      <View style={styles.overnightBox}>
+                        <View style={styles.overnightHeader}>
+                          <Icon name="bed-king-outline" size={20} color="#818CF8" />
+                          <Text style={styles.overnightTitle}>Lugar de Pernocta</Text>
+                          <View
+                            style={[
+                              styles.priceTag,
+                              overnight.pricePerNight === 0 && styles.freePriceTag,
+                            ]}>
+                            <Text style={styles.priceTagText}>
+                              {overnight.pricePerNight === 0
+                                ? 'GRATIS'
+                                : `${overnight.pricePerNight} €/noche`}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={styles.overnightName}>{overnight.name}</Text>
+                        <Text style={styles.overnightAddress}>{overnight.address}</Text>
 
-                    {/* Servicios del área */}
-                    <View style={styles.servicesRow}>
-                      {stage.overnight.hasElectricity && (
-                        <View style={styles.serviceChip}>
-                          <Icon name="flash" size={14} color="#FBBF24" />
-                          <Text style={styles.serviceText}>220V</Text>
+                        {/* Servicios del área */}
+                        <View style={styles.servicesRow}>
+                          {overnight.hasElectricity && (
+                            <View style={styles.serviceChip}>
+                              <Icon name="flash" size={14} color="#FBBF24" />
+                              <Text style={styles.serviceText}>220V</Text>
+                            </View>
+                          )}
+                          {overnight.hasWater && (
+                            <View style={styles.serviceChip}>
+                              <Icon name="water" size={14} color="#38BDF8" />
+                              <Text style={styles.serviceText}>Agua</Text>
+                            </View>
+                          )}
+                          {overnight.hasWasteDump && (
+                            <View style={styles.serviceChip}>
+                              <Icon name="trash-can-outline" size={14} color="#10B981" />
+                              <Text style={styles.serviceText}>Vaciado</Text>
+                            </View>
+                          )}
                         </View>
-                      )}
-                      {stage.overnight.hasWater && (
-                        <View style={styles.serviceChip}>
-                          <Icon name="water" size={14} color="#38BDF8" />
-                          <Text style={styles.serviceText}>Agua</Text>
-                        </View>
-                      )}
-                      {stage.overnight.hasWasteDump && (
-                        <View style={styles.serviceChip}>
-                          <Icon name="trash-can-outline" size={14} color="#10B981" />
-                          <Text style={styles.serviceText}>Vaciado</Text>
-                        </View>
-                      )}
-                    </View>
-                  </View>
+                      </View>
+                    );
+                  })()}
 
                   {/* Tarjeta de Acción / Monetización Cruzada */}
                   {stage.recommendedAction && (
@@ -400,16 +444,20 @@ export const CamperTravelPlannerModal: React.FC<Props> = ({
                   )}
 
                   {/* Botón de inicio de navegación en cabina */}
-                  {onStartNavigation && (
+                  {onStartNavigation && (stage.overnight || (stage as any).overnightSpot || stage.stops?.length > 0) && (
                     <TouchableOpacity
                       style={styles.navigateStageButton}
                       onPress={() => {
-                        onStartNavigation(
-                          stage.startCity,
-                          stage.endCity,
-                          stage.overnight.coordinates
-                        );
-                        onClose();
+                        const targetOvernight = stage.overnight ?? (stage as any).overnightSpot;
+                        const coords = targetOvernight?.coordinates || stage.stops?.[0]?.coordinates;
+                        if (coords) {
+                          onStartNavigation(
+                            stage.startCity,
+                            stage.endCity,
+                            coords
+                          );
+                          onClose();
+                        }
                       }}>
                       <Icon name="navigation-variant" size={18} color="#0F172A" />
                       <Text style={styles.navigateStageText}>Navegar Etapa en el GPS de Cabina</Text>
@@ -542,7 +590,7 @@ export const CamperTravelPlannerModal: React.FC<Props> = ({
                         </View>
                       ) : (
                         <View style={styles.aiBtnRow}>
-                          <Icon name="sparkles" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                          <Icon name="creation" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
                           <Text style={styles.aiGenerateBtnText}>GENERAR RUTA CON COPILOTO IA</Text>
                         </View>
                       )}

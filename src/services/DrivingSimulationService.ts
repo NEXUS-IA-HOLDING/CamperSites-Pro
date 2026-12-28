@@ -26,7 +26,7 @@ export type SimulationCallback = (position: {
 }) => void;
 
 // Ruta escénica por defecto: Cabo de Gata (Almería) hacia calas salvajes
-const DEFAULT_SCENIC_COASTAL_ROUTE: SimulatedCoordinate[] = [
+export const DEFAULT_SCENIC_COASTAL_ROUTE: SimulatedCoordinate[] = [
   { latitude: 36.7820, longitude: -2.1950 },
   { latitude: 36.7850, longitude: -2.1920 },
   { latitude: 36.7895, longitude: -2.1880 },
@@ -74,7 +74,10 @@ class DrivingSimulationService {
   private timer: any = null;
   private isSimulating: boolean = false;
   private coordinates: SimulatedCoordinate[] = [];
-  private currentIndex: number = 0;
+  private cumulativeDistances: number[] = [];
+  private totalDistanceMeters: number = 0;
+  private distanceTraveledMeters: number = 0;
+  private lastTickTimestamp: number = 0;
   private currentSpeedKmH: number = 0;
   private targetSpeedKmH: number = 72; // Velocidad de crucero estándar camper
   private callback: SimulationCallback | null = null;
@@ -82,6 +85,10 @@ class DrivingSimulationService {
 
   public isActive(): boolean {
     return this.isSimulating;
+  }
+
+  public getDefaultDemoRoute(): SimulatedCoordinate[] {
+    return DEFAULT_SCENIC_COASTAL_ROUTE;
   }
 
   public startSimulation(
@@ -98,56 +105,111 @@ class DrivingSimulationService {
         ? routeCoordinates
         : DEFAULT_SCENIC_COASTAL_ROUTE;
 
+    // Precalcular distancias acumuladas para interpolación real por velocidad (m/s * dt)
+    this.cumulativeDistances = [0];
+    let total = 0;
+    for (let i = 1; i < this.coordinates.length; i++) {
+      const segLen = haversine(this.coordinates[i - 1], this.coordinates[i]);
+      total += segLen;
+      this.cumulativeDistances.push(total);
+    }
+    this.totalDistanceMeters = Math.max(1, total);
+    this.distanceTraveledMeters = 0;
+    this.lastTickTimestamp = Date.now();
+
     this.callback = onUpdate || null;
     this.onEndCallback = onEnd || null;
-    this.currentIndex = 0;
     this.currentSpeedKmH = 20; // Inicia a baja velocidad y acelera
     this.isSimulating = true;
 
     this.timer = setInterval(() => {
       this.tick();
-    }, 600);
+    }, 350);
 
     return true;
   }
 
   private tick() {
-    if (!this.isSimulating || this.currentIndex >= this.coordinates.length - 1) {
+    if (!this.isSimulating || this.coordinates.length < 2) {
       this.stopSimulation();
       if (this.onEndCallback) this.onEndCallback();
       return;
     }
 
-    const currentPoint = this.coordinates[this.currentIndex];
-    const nextPoint = this.coordinates[this.currentIndex + 1];
+    const now = Date.now();
+    const dtSeconds = Math.min(1.0, Math.max(0.05, (now - this.lastTickTimestamp) / 1000));
+    this.lastTickTimestamp = now;
 
-    // Rumbo hacia el siguiente punto de la calzada
-    const bearing = calculateBearing(
-      currentPoint.latitude,
-      currentPoint.longitude,
-      nextPoint.latitude,
-      nextPoint.longitude
-    );
-
-    // Aceleración gradual hasta velocidad crucero
+    // Aceleración gradual hasta velocidad crucero (72 km/h)
     if (this.currentSpeedKmH < this.targetSpeedKmH) {
-      this.currentSpeedKmH = Math.min(this.targetSpeedKmH, this.currentSpeedKmH + 6);
+      this.currentSpeedKmH = Math.min(this.targetSpeedKmH, this.currentSpeedKmH + 14 * dtSeconds);
     }
 
     const speedMetersPerSecond = this.currentSpeedKmH / 3.6;
-    const progressPercent = Math.round((this.currentIndex / (this.coordinates.length - 1)) * 100);
+    this.distanceTraveledMeters += speedMetersPerSecond * dtSeconds;
+
+    if (this.distanceTraveledMeters >= this.totalDistanceMeters) {
+      const last = this.coordinates[this.coordinates.length - 1];
+      const prev = this.coordinates[this.coordinates.length - 2];
+      const finalBearing = calculateBearing(prev.latitude, prev.longitude, last.latitude, last.longitude);
+      if (this.callback) {
+        this.callback({
+          latitude: last.latitude,
+          longitude: last.longitude,
+          speed: speedMetersPerSecond,
+          heading: finalBearing,
+          progressPercent: 100,
+        });
+      }
+      const endCb = this.onEndCallback;
+      this.stopSimulation();
+      if (endCb) endCb();
+      return;
+    }
+
+    // Encontrar segmento actual en la polilínea e interpolar exactamente entre sus dos vértices
+    let segIdx = 0;
+    for (let i = 0; i < this.cumulativeDistances.length - 1; i++) {
+      if (
+        this.distanceTraveledMeters >= this.cumulativeDistances[i] &&
+        this.distanceTraveledMeters <= this.cumulativeDistances[i + 1]
+      ) {
+        segIdx = i;
+        break;
+      }
+    }
+
+    const segStartDist = this.cumulativeDistances[segIdx];
+    const segEndDist = this.cumulativeDistances[segIdx + 1];
+    const segLen = Math.max(0.001, segEndDist - segStartDist);
+    const ratio = Math.max(0, Math.min(1, (this.distanceTraveledMeters - segStartDist) / segLen));
+
+    const startPt = this.coordinates[segIdx];
+    const endPt = this.coordinates[segIdx + 1];
+
+    const interpLat = startPt.latitude + (endPt.latitude - startPt.latitude) * ratio;
+    const interpLng = startPt.longitude + (endPt.longitude - startPt.longitude) * ratio;
+    const bearing = calculateBearing(
+      startPt.latitude,
+      startPt.longitude,
+      endPt.latitude,
+      endPt.longitude
+    );
+
+    const progressPercent = Math.min(
+      99,
+      Math.round((this.distanceTraveledMeters / this.totalDistanceMeters) * 100)
+    );
 
     if (this.callback) {
       this.callback({
-        latitude: currentPoint.latitude,
-        longitude: currentPoint.longitude,
+        latitude: interpLat,
+        longitude: interpLng,
         speed: speedMetersPerSecond,
         heading: bearing,
         progressPercent,
       });
     }
-
-    this.currentIndex++;
   }
 
   public stopSimulation(): void {
@@ -157,6 +219,7 @@ class DrivingSimulationService {
     }
     this.isSimulating = false;
     this.callback = null;
+    this.onEndCallback = null;
   }
 }
 

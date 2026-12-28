@@ -150,7 +150,8 @@ class SectionRadarTrackerImpl {
           AudioAlertService.speak(
             `Atención, inicio de radar de tramo. Límite ${zone.speedLimitKmH} kilómetros por hora.`,
             `sec_enter_${zone.id}`,
-            15000
+            15000,
+            'safety'
           );
           break;
         }
@@ -195,7 +196,9 @@ class SectionRadarTrackerImpl {
       AudioAlertService.speak(
         `Atención, velocidad media ${Math.round(averageSpeedKmH)} en tramo de ${this.activeZone.speedLimitKmH}. Reduzca la marcha.`,
         'sec_overspeed',
-        10000
+        10000,
+        'safety',
+        averageSpeedKmH - this.activeZone.speedLimitKmH >= 15
       );
     }
 
@@ -203,9 +206,9 @@ class SectionRadarTrackerImpl {
     if (distToEnd <= 60 || this.accumulatedDistanceMeters >= this.activeZone.totalLengthMeters * 1.1) {
       Logger.info('SectionRadarTracker', `Fin de radar de tramo: ${this.activeZone.name}. Media final: ${Math.round(averageSpeedKmH)} km/h`);
       if (averageSpeedKmH <= this.activeZone.speedLimitKmH) {
-        AudioAlertService.speak('Fin del radar de tramo. Velocidad media correcta.', 'sec_exit_ok', 10000);
+        AudioAlertService.speak('Fin del radar de tramo. Velocidad media correcta.', 'sec_exit_ok', 10000, 'safety');
       } else {
-        AudioAlertService.speak('Fin del radar de tramo. Límite de velocidad superado.', 'sec_exit_over', 10000);
+        AudioAlertService.speak('Fin del radar de tramo. Límite de velocidad superado.', 'sec_exit_over', 10000, 'safety');
       }
       this.reset();
       return null;

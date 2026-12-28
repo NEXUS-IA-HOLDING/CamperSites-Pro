@@ -16,9 +16,9 @@ import {
   ScrollView,
   Keyboard,
   Alert,
-  Clipboard,
   Linking,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation, useIsFocused, useFocusEffect } from '@react-navigation/native';
@@ -35,6 +35,7 @@ import {
 } from '../components/AdvancedSpotFilterModal';
 import { offlineSpotVault } from '../services/OfflineSpotVaultService';
 import { CamperTravelPlannerModal } from '../components/CamperTravelPlannerModal';
+import { CamperBookingModal } from '../components/CamperBookingModal';
 import { CamperAdBanner } from '../components/CamperAdBanner';
 import { AffiliatePartnersModal } from '../components/AffiliatePartnersModal';
 import {
@@ -55,6 +56,9 @@ interface Location {
   country: string;
   has_water: boolean;
   has_electricity: boolean;
+  has_waste_dump?: boolean;
+  suitable_for_large_vehicles?: boolean;
+  max_length?: number;
   price: number | null;
   description: string;
   distanceKm?: number;
@@ -62,25 +66,7 @@ interface Location {
 
 MapLibreGL.setAccessToken(null);
 
-const EXPLORE_MAP_STYLE = {
-  version: 8,
-  sources: {
-    satellite: {
-      type: 'raster',
-      tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
-      tileSize: 256,
-    },
-    roads: {
-      type: 'raster',
-      tiles: ['https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}'],
-      tileSize: 256,
-    },
-  },
-  layers: [
-    { id: 'satellite-layer', type: 'raster', source: 'satellite' },
-    { id: 'roads-layer', type: 'raster', source: 'roads' },
-  ],
-};
+const EXPLORE_MAP_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
 
 // ============================================
 // CATEGORÍAS CON EMOJIS NATIVOS (alta calidad)
@@ -103,7 +89,8 @@ const CATEGORY_SECTIONS = [
     categories: [
       { key: 'CAMPING', label: 'Campings', emoji: '⛺', icon: 'tent', color: '#2D5016' },
       { key: 'PARKING_PERMITIDO', label: 'Parkings', emoji: '🅿️', icon: 'parking', color: '#1976D2' },
-      { key: 'AREA_DESCANSO', label: 'Descanso', emoji: '🛋️', icon: 'bench', color: '#E67E22' },
+      { key: 'PERNOCTA_LIBRE', label: 'Pernocta Libre', emoji: '🌲', icon: 'pine-tree', color: '#059669' },
+      { key: 'AREA_DESCANSO', label: 'Descanso', emoji: '🛋️', icon: 'table-picnic', color: '#E67E22' },
       { key: 'AREA_SERVICIOS', label: 'Servicios', emoji: '🚿', icon: 'water-pump', color: '#8E44AD' },
     ],
   },
@@ -167,6 +154,7 @@ const isAffiliateCategory = (cat: string) =>
 
 export default function ExploreScreen() {
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
   const watchIdRef = useRef<number | null>(null);
   const [locations, setLocations] = useState<Location[]>([]);
@@ -178,7 +166,6 @@ export default function ExploreScreen() {
 
   const handleCopyPartnerCode = (partner: AffiliatePartner) => {
     if (!partner.promoCode) return;
-    Clipboard.setString(partner.promoCode);
     affiliatePartnerService.copyPromoCode(partner.promoCode);
     setCopiedPartnerCodeId(partner.id);
     Alert.alert(
@@ -194,7 +181,7 @@ export default function ExploreScreen() {
     try {
       await affiliatePartnerService.openPartner(partner);
     } catch {
-      Linking.openURL(partner.affiliateUrl);
+      Linking.openURL(partner.affiliateUrl).catch(() => {});
     }
   };
 
@@ -223,6 +210,8 @@ export default function ExploreScreen() {
   };
   const [showCategoryGrid, setShowCategoryGrid] = useState(false);
   const [showTravelPlanner, setShowTravelPlanner] = useState(false);
+  const [showBookingModal, setShowBookingModal] = useState(false);
+  const [bookingAreaName, setBookingAreaName] = useState('Área Camper Sierra Norte (Madrid)');
   const [showAffiliatesModal, setShowAffiliatesModal] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
   const [selectedLocationForReviews, setSelectedLocationForReviews] = useState<Location | null>(null);
@@ -275,6 +264,8 @@ export default function ExploreScreen() {
             geoQuery = geoQuery.in('category', ['MONTANA', 'LAGO', 'MIRADOR', 'CASCADA']);
           } else if (category === 'PUNTO_SOS') {
             geoQuery = geoQuery.in('category', ['FARMACIA', 'AREA_SERVICIOS', 'AREA_DESCANSO', 'GASOLINERA_GLP']);
+          } else if (category === 'PERNOCTA_LIBRE') {
+            geoQuery = geoQuery.in('category', ['PERNOCTA_LIBRE', 'MIRADOR', 'MONTANA', 'LAGO']);
           } else {
             geoQuery = geoQuery.eq('category', category);
           }
@@ -300,6 +291,8 @@ export default function ExploreScreen() {
             q = q.in('category', ['MONTANA', 'LAGO', 'MIRADOR', 'CASCADA']);
           } else if (category === 'PUNTO_SOS') {
             q = q.in('category', ['FARMACIA', 'AREA_SERVICIOS', 'AREA_DESCANSO', 'GASOLINERA_GLP']);
+          } else if (category === 'PERNOCTA_LIBRE') {
+            q = q.in('category', ['PERNOCTA_LIBRE', 'MIRADOR', 'MONTANA', 'LAGO']);
           } else {
             q = q.eq('category', category);
           }
@@ -449,7 +442,16 @@ export default function ExploreScreen() {
   const displayedLocations = useMemo(() => {
     let list = locations;
     if (filterCriteria.categories.length > 0) {
-      list = list.filter(l => filterCriteria.categories.includes(l.category));
+      list = list.filter(l => {
+        if (filterCriteria.categories.includes(l.category)) return true;
+        if (
+          filterCriteria.categories.includes('PERNOCTA_LIBRE') &&
+          ['PERNOCTA_LIBRE', 'MIRADOR', 'MONTANA', 'LAGO'].includes(l.category)
+        ) {
+          return true;
+        }
+        return false;
+      });
     }
     if (filterCriteria.requireWater) {
       list = list.filter(l => l.has_water === true);
@@ -457,8 +459,27 @@ export default function ExploreScreen() {
     if (filterCriteria.requireElectricity) {
       list = list.filter(l => l.has_electricity === true);
     }
+    if (filterCriteria.requireWasteDump) {
+      list = list.filter(
+        l =>
+          l.has_waste_dump === true ||
+          l.category === 'AREA_SERVICIOS' ||
+          l.category === 'VACIADO_AGUAS' ||
+          l.category === 'CAMPING' ||
+          (!!l.description && /vaciado|grises|potty|wc|aguas negras/i.test(l.description))
+      );
+    }
     if (filterCriteria.onlyFree) {
       list = list.filter(l => l.price === 0 || l.price === null);
+    }
+    if (filterCriteria.onlyLargeVehicles) {
+      list = list.filter(
+        l =>
+          l.suitable_for_large_vehicles === true ||
+          l.category === 'AREA_SERVICIOS' ||
+          l.category === 'GASOLINERA_GLP' ||
+          (typeof l.max_length === 'number' && l.max_length >= 7.5)
+      );
     }
     // Ordenar estrictamente de más cercano a más lejano
     return [...list].sort((a, b) => (a.distanceKm ?? 99999) - (b.distanceKm ?? 99999));
@@ -568,34 +589,18 @@ export default function ExploreScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <TouchableOpacity
                 onPress={() => handleJumpToMap(item)}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 4,
-                  backgroundColor: '#E0F2FE',
-                  paddingHorizontal: 8,
-                  paddingVertical: 5,
-                  borderRadius: 8,
-                }}
+                style={styles.cardMapBtn}
                 hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
-                <Icon name="map-marker-path" size={14} color="#0284C7" />
-                <Text style={{ fontSize: 11, fontWeight: '800', color: '#0284C7' }}>Mapa</Text>
+                <Icon name="map-marker-path" size={14} color="#38BDF8" />
+                <Text style={styles.cardMapBtnText}>Mapa</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 onPress={() => setSelectedLocationForReviews(item)}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 4,
-                  backgroundColor: '#FFFBEB',
-                  paddingHorizontal: 8,
-                  paddingVertical: 5,
-                  borderRadius: 8,
-                }}
+                style={styles.cardReviewBtn}
                 hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
                 <Icon name="star" size={14} color="#F59E0B" />
-                <Text style={{ fontSize: 11, fontWeight: '700', color: '#B45309' }}>Opiniones</Text>
+                <Text style={styles.cardReviewBtnText}>Opiniones</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -615,7 +620,7 @@ export default function ExploreScreen() {
           <View style={styles.affiliateLimitedRibbon}>
             <Icon name="clock-fast" size={13} color="#F59E0B" style={{ marginRight: 4 }} />
             <Text style={styles.affiliateLimitedText}>
-              {item.limitedTimeOffer} • 40% Comisión Titular / 20% Dto Amigo
+              {item.limitedTimeOffer}
             </Text>
           </View>
         ) : null}
@@ -735,30 +740,209 @@ export default function ExploreScreen() {
     </View>
   );
 
-  const renderExploreFeedHeader = useCallback(() => {
-    return (
-      <View style={{ marginBottom: 8 }}>
-        {/* Header con gradiente visual */}
-        <View style={styles.header}>
+  const exploreFeedSubheader = useMemo(() => (
+    <View style={{ marginBottom: 8 }}>
+      {/* Carrusel Horizontal de Acciones Destacadas (Travel Planner 3D, Reservas B2B y Descuentos Oficiales) */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: 16, gap: 10, paddingVertical: 4 }}
+        style={{ marginBottom: 6 }}>
+        {/* Card 1: Travel Planner 3D */}
+        <TouchableOpacity
+          style={[styles.carouselCard, { borderColor: 'rgba(56, 189, 248, 0.4)' }]}
+          onPress={() => setShowTravelPlanner(true)}
+          activeOpacity={0.88}>
+          <View style={[styles.carouselIconBox, { backgroundColor: 'rgba(56, 189, 248, 0.2)' }]}>
+            <Icon name="map-clock-outline" size={22} color="#38BDF8" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 2 }}>
+              <Text style={[styles.carouselBadge, { color: '#38BDF8' }]}>PLANNER 3D</Text>
+              <View style={[styles.proTag, { backgroundColor: '#0284C7' }]}>
+                <Text style={styles.proTagText}>PRO</Text>
+              </View>
+            </View>
+            <Text style={styles.carouselTitle} numberOfLines={1}>Rutas por Etapas</Text>
+            <Text style={styles.carouselSub} numberOfLines={1}>Itinerarios 3D y pernocta</Text>
+          </View>
+        </TouchableOpacity>
+
+        {/* Card 2: Central de Pre-Reservas B2B */}
+        <TouchableOpacity
+          style={[styles.carouselCard, { borderColor: 'rgba(16, 185, 129, 0.45)', backgroundColor: 'rgba(16, 185, 129, 0.08)' }]}
+          onPress={() => {
+            setBookingAreaName('Área Camper Sierra Norte (Madrid)');
+            setShowBookingModal(true);
+          }}
+          activeOpacity={0.88}>
+          <View style={[styles.carouselIconBox, { backgroundColor: 'rgba(16, 185, 129, 0.22)' }]}>
+            <Icon name="calendar-check" size={22} color="#10B981" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 2 }}>
+              <Text style={[styles.carouselBadge, { color: '#10B981' }]}>PARCELAS B2B</Text>
+              <View style={[styles.proTag, { backgroundColor: '#10B981' }]}>
+                <Text style={styles.proTagText}>SOLICITUD</Text>
+              </View>
+            </View>
+            <Text style={styles.carouselTitle} numberOfLines={1}>Pre-Reserva de Áreas</Text>
+            <Text style={styles.carouselSub} numberOfLines={1}>Comprueba gálibo y solicita plaza</Text>
+          </View>
+        </TouchableOpacity>
+
+        {/* Card 3: Club Descuentos */}
+        <TouchableOpacity
+          style={[styles.carouselCard, { borderColor: 'rgba(167, 139, 250, 0.45)', backgroundColor: 'rgba(167, 139, 250, 0.08)' }]}
+          onPress={() => setSelectedCategory('DESCUENTOS')}
+          activeOpacity={0.88}>
+          <View style={[styles.carouselIconBox, { backgroundColor: 'rgba(167, 139, 250, 0.22)' }]}>
+            <Icon name="tag-multiple" size={22} color="#A78BFA" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 2 }}>
+              <Text style={[styles.carouselBadge, { color: '#A78BFA' }]}>DESCUENTOS</Text>
+              <View style={[styles.proTag, { backgroundColor: '#7C3AED' }]}>
+                <Text style={styles.proTagText}>PARTNERS</Text>
+              </View>
+            </View>
+            <Text style={styles.carouselTitle} numberOfLines={1}>Ventajas en Ruta</Text>
+            <Text style={styles.carouselSub} numberOfLines={1}>Ferries, GLP, seguros y tech</Text>
+          </View>
+        </TouchableOpacity>
+      </ScrollView>
+
+      {/* Sección Autodoc Recambios & Amazon Camper Gadgets */}
+      <View style={styles.showcaseSection}>
+        <View style={styles.showcaseHeaderRow}>
+          <Icon name="tools" size={16} color="#38BDF8" style={{ marginRight: 6 }} />
+          <Text style={styles.showcaseHeaderTitle}>Recambios Autodoc & Accesorios Amazon</Text>
+        </View>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 10, paddingVertical: 4 }}>
+          <TouchableOpacity
+            style={styles.showcaseChip}
+            onPress={() => Linking.openURL('https://www.autodoc.es').catch(() => {})}
+            activeOpacity={0.8}>
+            <Icon name="car-cog" size={20} color="#38BDF8" />
+            <View style={{ marginLeft: 8 }}>
+              <Text style={styles.showcaseChipTitle}>Autodoc Pro</Text>
+              <Text style={styles.showcaseChipSub}>Filtros, frenos y recambios</Text>
+            </View>
+            <Icon name="open-in-new" size={14} color="#64748B" style={{ marginLeft: 6 }} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.showcaseChip}
+            onPress={() => Linking.openURL('https://www.amazon.es/s?k=camper+accesorios').catch(() => {})}
+            activeOpacity={0.8}>
+            <Icon name="package-variant-closed" size={20} color="#F59E0B" />
+            <View style={{ marginLeft: 8 }}>
+              <Text style={styles.showcaseChipTitle}>Amazon Camper</Text>
+              <Text style={styles.showcaseChipSub}>Calzos, aislantes y placas</Text>
+            </View>
+            <Icon name="open-in-new" size={14} color="#64748B" style={{ marginLeft: 6 }} />
+          </TouchableOpacity>
+        </ScrollView>
+      </View>
+
+      {/* Sponsor / Google Ads */}
+      <CamperAdBanner placement="feed" />
+
+      {/* Barra de cabecera del radar de proximidad */}
+      {!isAffiliateCategory(selectedCategory) && (
+        <>
+          <View style={styles.servicesMapHeader}>
+            <View style={styles.servicesMapHeaderLeft}>
+              <Text style={styles.servicesMapHeaderTitle}>Radar de Servicios Cercanos</Text>
+              <Text style={styles.servicesMapHeaderSub}>Servicios activos alrededor de tu posición</Text>
+            </View>
+            <TouchableOpacity
+              style={[styles.mapToggleBtn, showServicesMap && styles.mapToggleBtnActive]}
+              onPress={() => setShowServicesMap(prev => !prev)}
+              activeOpacity={0.8}>
+              <Icon name={showServicesMap ? 'map-minus' : 'map-search'} size={15} color="#FFF" />
+              <Text style={styles.mapToggleBtnText}>
+                {showServicesMap ? 'Ocultar' : 'Ver Mapa'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Mapa Satelital de Servicios Cercanos (Desmontado en blur con isFocused para liberar 150MB+ VRAM) */}
+          {isFocused && showServicesMap && (
+            <View style={styles.servicesMapContainer}>
+              <MapLibreGL.MapView
+                style={styles.servicesMap}
+                mapStyle={EXPLORE_MAP_STYLE}
+                logoEnabled={false}
+                attributionEnabled={false}
+                scrollEnabled={false}>
+                <MapLibreGL.Camera
+                  ref={exploreCameraRef}
+                  defaultSettings={{
+                    centerCoordinate: userCoords,
+                    zoomLevel: 12.5,
+                  }}
+                />
+                <MapLibreGL.PointAnnotation id="explore-user-beacon" coordinate={userCoords}>
+                  <View style={styles.userBeacon}>
+                    <View style={styles.userBeaconCore} />
+                  </View>
+                </MapLibreGL.PointAnnotation>
+                {displayedLocations.slice(0, 25).map(loc => {
+                  if (!loc.latitude || !loc.longitude) return null;
+                  const config = getCategoryConfig(loc.category);
+                  return (
+                    <MapLibreGL.PointAnnotation
+                      key={loc.id}
+                      id={`marker-${loc.id}`}
+                      coordinate={[loc.longitude, loc.latitude]}
+                      onSelected={() => setSelectedLocationForReviews(loc)}>
+                      <View style={[styles.servicePin, { borderColor: config.color }]}>
+                        <Text style={styles.servicePinEmoji}>{config.emoji}</Text>
+                      </View>
+                    </MapLibreGL.PointAnnotation>
+                  );
+                })}
+              </MapLibreGL.MapView>
+            </View>
+          )}
+        </>
+      )}
+    </View>
+  ), [
+    isFocused,
+    showServicesMap,
+    selectedCategory,
+    userCoords,
+    displayedLocations,
+  ]);
+
+  return (
+    <View style={styles.container}>
+      {/* Cabecera, buscador y filtros FUERA de FlatList para evitar pérdida de foco de teclado o remontaje del mapa */}
+      <View style={styles.stickyTopSection}>
+        <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 24) }]}>
           <View style={styles.headerContent}>
             <Text style={styles.headerTitle}>Explorar</Text>
             <Text style={styles.headerSubtitle}>
               {isAffiliateCategory(selectedCategory)
-                ? `${displayedAffiliates.length} acuerdos y códigos de referencia con descuento directo`
+                ? `${displayedAffiliates.length} acuerdos y ventajas oficiales para la ruta`
                 : (totalCount > 200 ? `${totalCount.toLocaleString()}+ lugares` : `${locations.length} lugares`)}
               {selectedCategory !== 'ALL' ? ` · ${getCategoryConfig(selectedCategory).emoji} ${getCategoryConfig(selectedCategory).label}` : ''}
             </Text>
           </View>
         </View>
 
-        {/* Barra de búsqueda mejorada */}
         <View style={styles.searchContainer}>
           <View style={styles.searchBar}>
             <Text style={styles.searchEmoji}>🔍</Text>
             <TextInput
               style={styles.searchInput}
               placeholder="Buscar por nombre, ciudad, provincia..."
-              placeholderTextColor="#999"
+              placeholderTextColor="#64748B"
               value={searchQuery}
               onChangeText={setSearchQuery}
               autoCorrect={false}
@@ -767,7 +951,7 @@ export default function ExploreScreen() {
             />
             {searchQuery.length > 0 && (
               <TouchableOpacity onPress={handleClearSearch} style={styles.clearButton}>
-                <Icon name="close-circle" size={20} color="#999" />
+                <Icon name="close-circle" size={20} color="#94A3B8" />
               </TouchableOpacity>
             )}
           </View>
@@ -777,7 +961,7 @@ export default function ExploreScreen() {
             <Icon
               name="tune-variant"
               size={20}
-              color={hasActiveAdvancedCriteria ? '#FFF' : theme.colors.primary.main}
+              color={hasActiveAdvancedCriteria ? '#FFFFFF' : '#38BDF8'}
             />
           </TouchableOpacity>
           <TouchableOpacity
@@ -786,12 +970,11 @@ export default function ExploreScreen() {
             <Icon
               name={showCategoryGrid ? 'close' : 'grid-large'}
               size={20}
-              color={showCategoryGrid ? '#FFF' : (selectedCategory !== 'ALL' ? theme.colors.primary.main : '#666')}
+              color={showCategoryGrid ? '#FFFFFF' : (selectedCategory !== 'ALL' ? '#38BDF8' : '#94A3B8')}
             />
           </TouchableOpacity>
         </View>
 
-        {/* Filtros horizontal */}
         {!showCategoryGrid && (
           <ScrollView
             horizontal
@@ -809,207 +992,21 @@ export default function ExploreScreen() {
           </ScrollView>
         )}
 
-        {/* Grid de categorías expandido */}
         {showCategoryGrid && (
-          <View style={styles.categoryGridScroll}>
+          <ScrollView style={styles.categoryGridScroll} showsVerticalScrollIndicator={false}>
             {renderCategoryGrid()}
-          </View>
-        )}
-
-        {/* Carrusel Horizontal de Acciones Destacadas (Travel Planner 3D, Pase Pionero VIP y Descuentos Oficiales) */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 16, gap: 10, paddingVertical: 4 }}
-          style={{ marginBottom: 6 }}>
-          {/* Card 1: Travel Planner 3D */}
-          <TouchableOpacity
-            style={[styles.carouselCard, { borderColor: 'rgba(56, 189, 248, 0.4)' }]}
-            onPress={() => setShowTravelPlanner(true)}
-            activeOpacity={0.88}>
-            <View style={[styles.carouselIconBox, { backgroundColor: 'rgba(56, 189, 248, 0.2)' }]}>
-              <Icon name="map-clock-outline" size={22} color="#38BDF8" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 2 }}>
-                <Text style={[styles.carouselBadge, { color: '#38BDF8' }]}>PLANNER 3D</Text>
-                <View style={[styles.proTag, { backgroundColor: '#0284C7' }]}>
-                  <Text style={styles.proTagText}>PRO</Text>
-                </View>
-              </View>
-              <Text style={styles.carouselTitle} numberOfLines={1}>Rutas por Etapas</Text>
-              <Text style={styles.carouselSub} numberOfLines={1}>24+ Rutas con 3D y pernocta</Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* Card 2: Pase Fundador Pionero VIP */}
-          <TouchableOpacity
-            style={[styles.carouselCard, { borderColor: 'rgba(16, 185, 129, 0.45)', backgroundColor: 'rgba(16, 185, 129, 0.08)' }]}
-            onPress={() => Linking.openURL('https://paddlecraft5.gumroad.com/l/phjqix')}
-            activeOpacity={0.88}>
-            <View style={[styles.carouselIconBox, { backgroundColor: 'rgba(16, 185, 129, 0.22)' }]}>
-              <Icon name="crown" size={22} color="#10B981" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 2 }}>
-                <Text style={[styles.carouselBadge, { color: '#10B981' }]}>PASE VIP</Text>
-                <View style={[styles.proTag, { backgroundColor: '#10B981' }]}>
-                  <Text style={styles.proTagText}>2 AÑOS</Text>
-                </View>
-              </View>
-              <Text style={styles.carouselTitle} numberOfLines={1}>Pase Pionero 2 Años</Text>
-              <Text style={styles.carouselSub} numberOfLines={1}>Solo 100 plazas (19,99€)</Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* Card 3: Club Descuentos 20% */}
-          <TouchableOpacity
-            style={[styles.carouselCard, { borderColor: 'rgba(167, 139, 250, 0.45)', backgroundColor: 'rgba(167, 139, 250, 0.08)' }]}
-            onPress={() => setSelectedCategory('DESCUENTOS')}
-            activeOpacity={0.88}>
-            <View style={[styles.carouselIconBox, { backgroundColor: 'rgba(167, 139, 250, 0.22)' }]}>
-              <Icon name="tag-multiple" size={22} color="#A78BFA" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 2 }}>
-                <Text style={[styles.carouselBadge, { color: '#A78BFA' }]}>DESCUENTOS</Text>
-                <View style={[styles.proTag, { backgroundColor: '#7C3AED' }]}>
-                  <Text style={styles.proTagText}>-20%</Text>
-                </View>
-              </View>
-              <Text style={styles.carouselTitle} numberOfLines={1}>Códigos Verificados</Text>
-              <Text style={styles.carouselSub} numberOfLines={1}>Hostinger, Repsol, IATI</Text>
-            </View>
-          </TouchableOpacity>
-        </ScrollView>
-
-        {/* Sección Autodoc Recambios & Amazon Camper Gadgets */}
-        <View style={styles.showcaseSection}>
-          <View style={styles.showcaseHeaderRow}>
-            <Icon name="tools" size={16} color="#38BDF8" style={{ marginRight: 6 }} />
-            <Text style={styles.showcaseHeaderTitle}>Recambios Autodoc & Accesorios Amazon</Text>
-          </View>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 10, paddingVertical: 4 }}>
-            <TouchableOpacity
-              style={styles.showcaseChip}
-              onPress={() => Linking.openURL('https://www.autodoc.es').catch(() => {})}
-              activeOpacity={0.8}>
-              <Icon name="car-cog" size={20} color="#38BDF8" />
-              <View style={{ marginLeft: 8 }}>
-                <Text style={styles.showcaseChipTitle}>Autodoc Pro</Text>
-                <Text style={styles.showcaseChipSub}>Filtros, frenos y recambios</Text>
-              </View>
-              <Icon name="open-in-new" size={14} color="#64748B" style={{ marginLeft: 6 }} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.showcaseChip}
-              onPress={() => Linking.openURL('https://www.amazon.es/s?k=camper+accesorios').catch(() => {})}
-              activeOpacity={0.8}>
-              <Icon name="package-variant-closed" size={20} color="#F59E0B" />
-              <View style={{ marginLeft: 8 }}>
-                <Text style={styles.showcaseChipTitle}>Amazon Camper</Text>
-                <Text style={styles.showcaseChipSub}>Calzos, aislantes y placas</Text>
-              </View>
-              <Icon name="open-in-new" size={14} color="#64748B" style={{ marginLeft: 6 }} />
-            </TouchableOpacity>
           </ScrollView>
-        </View>
-
-        {/* Sponsor / Google Ads */}
-        <CamperAdBanner placement="feed" />
-
-        {/* Barra de cabecera del radar de proximidad */}
-        {!isAffiliateCategory(selectedCategory) && (
-          <>
-            <View style={styles.servicesMapHeader}>
-              <View style={styles.servicesMapHeaderLeft}>
-                <Text style={styles.servicesMapHeaderTitle}>Radar de Servicios Cercanos</Text>
-                <Text style={styles.servicesMapHeaderSub}>Servicios activos alrededor de tu posición</Text>
-              </View>
-              <TouchableOpacity
-                style={[styles.mapToggleBtn, showServicesMap && styles.mapToggleBtnActive]}
-                onPress={() => setShowServicesMap(prev => !prev)}
-                activeOpacity={0.8}>
-                <Icon name={showServicesMap ? 'map-minus' : 'map-search'} size={15} color="#FFF" />
-                <Text style={styles.mapToggleBtnText}>
-                  {showServicesMap ? 'Ocultar' : 'Ver Mapa'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Mapa Satelital de Servicios Cercanos (Desmontado en blur con isFocused para liberar 150MB+ VRAM) */}
-            {isFocused && showServicesMap && (
-              <View style={styles.servicesMapContainer}>
-                <MapLibreGL.MapView
-                  style={styles.servicesMap}
-                  mapStyle={EXPLORE_MAP_STYLE}
-                  logoEnabled={false}
-                  attributionEnabled={false}
-                  scrollEnabled={false}>
-                  <MapLibreGL.Camera
-                    ref={exploreCameraRef}
-                    defaultSettings={{
-                      centerCoordinate: userCoords,
-                      zoomLevel: 12.5,
-                    }}
-                  />
-                  <MapLibreGL.PointAnnotation id="explore-user-beacon" coordinate={userCoords}>
-                    <View style={styles.userBeacon}>
-                      <View style={styles.userBeaconCore} />
-                    </View>
-                  </MapLibreGL.PointAnnotation>
-                  {displayedLocations.slice(0, 25).map(loc => {
-                    if (!loc.latitude || !loc.longitude) return null;
-                    const config = getCategoryConfig(loc.category);
-                    return (
-                      <MapLibreGL.PointAnnotation
-                        key={loc.id}
-                        id={`marker-${loc.id}`}
-                        coordinate={[loc.longitude, loc.latitude]}
-                        onSelected={() => setSelectedLocationForReviews(loc)}>
-                        <View style={[styles.servicePin, { borderColor: config.color }]}>
-                          <Text style={styles.servicePinEmoji}>{config.emoji}</Text>
-                        </View>
-                      </MapLibreGL.PointAnnotation>
-                    );
-                  })}
-                </MapLibreGL.MapView>
-              </View>
-            )}
-          </>
         )}
       </View>
-    );
-  }, [
-    isFocused,
-    showServicesMap,
-    selectedCategory,
-    userCoords,
-    displayedLocations,
-    displayedAffiliates.length,
-    totalCount,
-    locations.length,
-    searchQuery,
-    hasActiveAdvancedCriteria,
-    showCategoryGrid,
-    renderCategoryChip,
-    renderCategoryGrid,
-  ]);
 
-  return (
-    <View style={styles.container}>
       {/* Lista de Códigos de Descuento & Afiliados Oficiales */}
       {isAffiliateCategory(selectedCategory) ? (
         <FlatList
           data={displayedAffiliates}
           keyExtractor={item => item.id}
           renderItem={renderAffiliatePartnerCard}
-          contentContainerStyle={styles.listContent}
-          ListHeaderComponent={renderExploreFeedHeader}
+          contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 108 }]}
+          ListHeaderComponent={exploreFeedSubheader}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         />
@@ -1018,14 +1015,13 @@ export default function ExploreScreen() {
           data={[]}
           keyExtractor={() => 'loading'}
           renderItem={() => null}
-          ListHeaderComponent={
-            <>
-              {renderExploreFeedHeader()}
-              <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color={theme.colors.primary.main} />
-                <Text style={styles.loadingText}>Buscando lugares...</Text>
-              </View>
-            </>
+          contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 108 }]}
+          ListHeaderComponent={exploreFeedSubheader}
+          ListEmptyComponent={
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator size="large" color="#38BDF8" />
+              <Text style={styles.loadingText}>Buscando lugares...</Text>
+            </View>
           }
         />
       ) : (
@@ -1033,8 +1029,8 @@ export default function ExploreScreen() {
           data={displayedLocations}
           keyExtractor={item => item.id}
           renderItem={renderLocationCard}
-          contentContainerStyle={styles.listContent}
-          ListHeaderComponent={renderExploreFeedHeader}
+          contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 108 }]}
+          ListHeaderComponent={exploreFeedSubheader}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           removeClippedSubviews={true}
@@ -1046,8 +1042,8 @@ export default function ExploreScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={onRefresh}
-              colors={[theme.colors.primary.main]}
-              tintColor={theme.colors.primary.main}
+              colors={['#38BDF8']}
+              tintColor="#38BDF8"
             />
           }
           ListEmptyComponent={
@@ -1064,7 +1060,7 @@ export default function ExploreScreen() {
         />
       )}
 
-      {/* Modal de Filtros Avanzados (Park4Night) */}
+      {/* Modal de Filtros Avanzados */}
       <AdvancedSpotFilterModal
         visible={showAdvancedFilters}
         initialCriteria={filterCriteria}
@@ -1084,6 +1080,40 @@ export default function ExploreScreen() {
       <CamperTravelPlannerModal
         visible={showTravelPlanner}
         onClose={() => setShowTravelPlanner(false)}
+        onStartNavigation={async (startCity, endCity, coordinates) => {
+          try {
+            await AsyncStorage.setItem(
+              '@campersites_jump_to_location',
+              JSON.stringify({
+                id: `plan_dest_${Date.now()}`,
+                name: `${endCity} (Itinerario)`,
+                latitude: coordinates[1],
+                longitude: coordinates[0],
+                category: 'AREA_SERVICIOS',
+                address: `Ruta desde ${startCity} hacia ${endCity}`,
+                description: 'Destino de etapa generado por el Planificador Camper',
+                _autoCalculateRoute: true,
+              })
+            );
+            setShowTravelPlanner(false);
+            navigation.navigate('Mapa' as never);
+          } catch {
+            setShowTravelPlanner(false);
+          }
+        }}
+        onOpenB2BBooking={(overnightName) => {
+          setBookingAreaName(overnightName || 'Área Camper Sierra Norte (Madrid)');
+          setShowTravelPlanner(false);
+          setShowBookingModal(true);
+        }}
+      />
+
+      {/* Modal de Pre-Reservas B2B */}
+      <CamperBookingModal
+        visible={showBookingModal}
+        areaId="area_sierra_madrid_01"
+        areaName={bookingAreaName}
+        onClose={() => setShowBookingModal(false)}
       />
 
       {/* Modal de Afiliados y Descuentos Camper */}
@@ -1098,27 +1128,35 @@ export default function ExploreScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F2F4F7',
+    backgroundColor: '#0F172A',
+  },
+  stickyTopSection: {
+    backgroundColor: '#0F172A',
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
   },
   // Header
   header: {
-    backgroundColor: theme.colors.primary.main,
-    paddingTop: 56,
-    paddingBottom: 28,
+    backgroundColor: '#1E293B',
+    paddingTop: 48,
+    paddingBottom: 24,
     paddingHorizontal: 20,
     borderBottomLeftRadius: 20,
     borderBottomRightRadius: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: '#334155',
   },
   headerContent: {},
   headerTitle: {
-    fontSize: 30,
+    fontSize: 28,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#F8FAFC',
     letterSpacing: -0.5,
   },
   headerSubtitle: {
-    fontSize: 14,
-    color: 'rgba(255,255,255,0.85)',
+    fontSize: 13,
+    color: '#94A3B8',
     marginTop: 4,
     fontWeight: '500',
   },
@@ -1134,14 +1172,16 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#1E293B',
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 12,
+    borderWidth: 1.5,
+    borderColor: '#334155',
     elevation: 6,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.12,
+    shadowOpacity: 0.28,
     shadowRadius: 6,
   },
   searchEmoji: {
@@ -1150,7 +1190,7 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     fontSize: 15,
-    color: '#1A1A1A',
+    color: '#F8FAFC',
     marginLeft: 10,
     padding: 0,
   },
@@ -1161,21 +1201,24 @@ const styles = StyleSheet.create({
     width: 46,
     height: 46,
     borderRadius: 14,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#1E293B',
+    borderWidth: 1.5,
+    borderColor: '#334155',
     justifyContent: 'center',
     alignItems: 'center',
     elevation: 6,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.12,
+    shadowOpacity: 0.28,
     shadowRadius: 6,
   },
   filterButtonActive: {
-    backgroundColor: theme.colors.primary.main,
+    backgroundColor: '#0284C7',
+    borderColor: '#38BDF8',
   },
   // Categories
   categoriesScroll: {
-    marginTop: 14,
+    marginTop: 12,
     maxHeight: 48,
   },
   categoriesList: {
@@ -1186,18 +1229,13 @@ const styles = StyleSheet.create({
   categoryChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#1E293B',
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 24,
     gap: 6,
     borderWidth: 1.5,
-    borderColor: '#E5E5E5',
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 2,
+    borderColor: '#334155',
   },
   chipEmoji: {
     fontSize: 16,
@@ -1205,7 +1243,7 @@ const styles = StyleSheet.create({
   categoryChipText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#444',
+    color: '#CBD5E1',
   },
   categoryChipTextActive: {
     color: '#FFFFFF',
@@ -1213,13 +1251,13 @@ const styles = StyleSheet.create({
   moreChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F0F0F0',
+    backgroundColor: '#1E293B',
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 24,
     gap: 5,
     borderWidth: 1.5,
-    borderColor: '#E0E0E0',
+    borderColor: '#334155',
   },
   moreChipEmoji: {
     fontSize: 14,
@@ -1227,11 +1265,11 @@ const styles = StyleSheet.create({
   moreChipText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#666',
+    color: '#94A3B8',
   },
   // Category Grid
   categoryGridScroll: {
-    maxHeight: 360,
+    maxHeight: 320,
     marginTop: 10,
   },
   categoryGridContainer: {
@@ -1251,9 +1289,9 @@ const styles = StyleSheet.create({
     fontSize: 18,
   },
   gridSectionTitle: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
-    color: '#555',
+    color: '#94A3B8',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
@@ -1265,19 +1303,14 @@ const styles = StyleSheet.create({
   gridItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#1E293B',
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 12,
     gap: 8,
     borderWidth: 1.5,
-    borderColor: '#EBEBEB',
+    borderColor: '#334155',
     minWidth: 110,
-    elevation: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
   },
   gridItemEmoji: {
     fontSize: 20,
@@ -1285,7 +1318,7 @@ const styles = StyleSheet.create({
   gridItemText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#333',
+    color: '#F8FAFC',
   },
   showAllButton: {
     flexDirection: 'row',
@@ -1300,22 +1333,24 @@ const styles = StyleSheet.create({
   showAllText: {
     fontSize: 15,
     fontWeight: '700',
-    color: theme.colors.primary.main,
+    color: '#38BDF8',
   },
   // Cards
   listContent: {
     padding: 16,
     gap: 12,
-    paddingBottom: 100,
+    paddingBottom: 120,
   },
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#1E293B',
     borderRadius: 16,
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#334155',
     elevation: 3,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
+    shadowOpacity: 0.25,
     shadowRadius: 4,
   },
   cardColorBar: {
@@ -1346,9 +1381,9 @@ const styles = StyleSheet.create({
   distanceBadgeCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(2, 132, 199, 0.1)',
+    backgroundColor: 'rgba(56, 189, 248, 0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(2, 132, 199, 0.25)',
+    borderColor: 'rgba(56, 189, 248, 0.35)',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
@@ -1356,7 +1391,7 @@ const styles = StyleSheet.create({
   distanceBadgeCardText: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#0284C7',
+    color: '#38BDF8',
   },
   badgeEmoji: {
     fontSize: 14,
@@ -1368,18 +1403,18 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
   priceBadge: {
-    backgroundColor: '#E8F5E9',
+    backgroundColor: 'rgba(16, 185, 129, 0.16)',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 8,
   },
   priceText: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
-    color: '#2E7D32',
+    color: '#34D399',
   },
   freeBadge: {
-    backgroundColor: '#E8F5E9',
+    backgroundColor: 'rgba(16, 185, 129, 0.16)',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 8,
@@ -1387,13 +1422,13 @@ const styles = StyleSheet.create({
   freeText: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#2E7D32',
+    color: '#34D399',
     letterSpacing: 0.5,
   },
   cardTitle: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#1A1A1A',
+    color: '#F8FAFC',
     marginBottom: 6,
     letterSpacing: -0.2,
   },
@@ -1408,7 +1443,7 @@ const styles = StyleSheet.create({
   },
   locationText: {
     fontSize: 13,
-    color: '#777',
+    color: '#94A3B8',
     flex: 1,
   },
   amenities: {
@@ -1418,17 +1453,17 @@ const styles = StyleSheet.create({
   amenityBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#E3F2FD',
+    backgroundColor: 'rgba(56, 189, 248, 0.14)',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,
     gap: 4,
   },
   amenityElectric: {
-    backgroundColor: '#FFF8E1',
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
   },
   amenityWifi: {
-    backgroundColor: '#F3E5F5',
+    backgroundColor: 'rgba(167, 139, 250, 0.16)',
   },
   amenityEmoji: {
     fontSize: 13,
@@ -1436,23 +1471,52 @@ const styles = StyleSheet.create({
   amenityText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#555',
+    color: '#CBD5E1',
+  },
+  cardMapBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(56, 189, 248, 0.16)',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  cardMapBtnText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#38BDF8',
+  },
+  cardReviewBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(245, 158, 11, 0.16)',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  cardReviewBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FBBF24',
   },
   // Loading / Empty
   loadingContainer: {
-    flex: 1,
+    paddingTop: 48,
+    paddingBottom: 32,
     justifyContent: 'center',
     alignItems: 'center',
     gap: 12,
   },
   loadingText: {
-    fontSize: 16,
-    color: '#888',
+    fontSize: 15,
+    color: '#94A3B8',
     fontWeight: '500',
   },
   emptyContainer: {
     alignItems: 'center',
-    paddingTop: 80,
+    paddingTop: 48,
     gap: 10,
     paddingHorizontal: 32,
   },
@@ -1462,11 +1526,11 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 20,
     fontWeight: '700',
-    color: '#333',
+    color: '#F8FAFC',
   },
   emptySubtext: {
     fontSize: 15,
-    color: '#888',
+    color: '#94A3B8',
     textAlign: 'center',
     lineHeight: 22,
   },
@@ -1485,13 +1549,13 @@ const styles = StyleSheet.create({
   servicesMapHeaderTitle: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#0F172A',
+    color: '#F8FAFC',
     letterSpacing: 0.3,
   },
   servicesMapHeaderSub: {
     fontSize: 10,
     fontWeight: '600',
-    color: '#64748B',
+    color: '#94A3B8',
     marginTop: 1,
   },
   mapToggleBtn: {

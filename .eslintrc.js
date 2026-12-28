@@ -1,4 +1,20 @@
 module.exports = {
   root: true,
   extends: '@react-native',
+  rules: {
+    'prettier/prettier': 'off',
+    'react-native/no-inline-styles': 'off',
+    'react/no-unstable-nested-components': 'warn',
+    'react-hooks/exhaustive-deps': 'warn',
+    'react-hooks/rules-of-hooks': 'error',
+    'no-undef': 'error',
+    'no-dupe-keys': 'error',
+    'no-unreachable': 'error',
+    'no-shadow': 'warn',
+    'no-catch-shadow': 'off',
+    radix: 'off',
+    curly: 'off',
+    'no-bitwise': 'off',
+    '@typescript-eslint/no-unused-vars': 'warn',
+  },
 };

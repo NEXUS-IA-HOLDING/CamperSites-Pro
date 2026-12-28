@@ -1,9 +1,9 @@
 /**
- * AdvancedSpotFilterModal.tsx - Filtro Multicriterio Profesional estilo Park4Night / iOverlander
+ * AdvancedSpotFilterModal.tsx - Filtro Multicriterio Profesional para Campers y Autocaravanas
  * CamperSites Pro - Cockpit Travel Suite
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   View,
@@ -59,6 +59,12 @@ export const AdvancedSpotFilterModal: React.FC<AdvancedSpotFilterModalProps> = (
 }) => {
   const [criteria, setCriteria] = useState<SpotFilterCriteria>(initialCriteria);
 
+  useEffect(() => {
+    if (visible) {
+      setCriteria(initialCriteria);
+    }
+  }, [visible, initialCriteria]);
+
   const toggleCategory = (key: string) => {
     setCriteria(prev => {
       const exists = prev.categories.includes(key);
@@ -92,7 +98,7 @@ export const AdvancedSpotFilterModal: React.FC<AdvancedSpotFilterModalProps> = (
           <View style={styles.headerRow}>
             <View>
               <Text style={styles.sheetTitle}>Filtros de Pernocta y Servicios</Text>
-              <Text style={styles.sheetSubtitle}>Estilo Park4Night / Sygic Camper</Text>
+              <Text style={styles.sheetSubtitle}>Búsqueda avanzada para campers y autocaravanas</Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
               <Icon name="close" size={22} color="#94A3B8" />
@@ -209,6 +215,46 @@ export const AdvancedSpotFilterModal: React.FC<AdvancedSpotFilterModalProps> = (
                   trackColor={{ false: '#334155', true: '#0284C7' }}
                   thumbColor="#FFFFFF"
                 />
+              </View>
+
+              <View style={styles.switchDivider} />
+
+              <View style={{ paddingVertical: 12 }}>
+                <View style={styles.switchLabelRow}>
+                  <Icon name="star" size={20} color="#FBBF24" style={{ marginRight: 10 }} />
+                  <View>
+                    <Text style={styles.switchLabel}>Valoración mínima</Text>
+                    <Text style={styles.switchSubLabel}>Filtrar por puntuación de la comunidad</Text>
+                  </View>
+                </View>
+                <View style={[styles.typesGrid, { marginTop: 10 }]}>
+                  {[
+                    { value: 0, label: 'Cualquiera' },
+                    { value: 3.5, label: '3.5+ ★' },
+                    { value: 4.0, label: '4.0+ ★' },
+                    { value: 4.5, label: '4.5+ ★' },
+                  ].map(opt => {
+                    const selected = criteria.minRating === opt.value;
+                    return (
+                      <TouchableOpacity
+                        key={String(opt.value)}
+                        style={[
+                          styles.typeChip,
+                          selected && { backgroundColor: '#F59E0B', borderColor: '#F59E0B' },
+                        ]}
+                        onPress={() => setCriteria(prev => ({ ...prev, minRating: opt.value }))}
+                        activeOpacity={0.8}>
+                        <Text
+                          style={[
+                            styles.chipText,
+                            selected && { color: '#0F172A', fontWeight: '800' },
+                          ]}>
+                          {opt.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
               </View>
             </View>
           </ScrollView>

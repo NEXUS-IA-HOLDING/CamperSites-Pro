@@ -230,33 +230,67 @@ export class VehicleRoutingService {
   }
 
   /**
-   * Detección de gálibos y puentes bajos en ruta
+   * Detección de gálibos y puentes bajos en ruta.
+   * Si se pasa `currentVehiclePos`, mide la distancia real por delante del vehículo sobre la polilínea
+   * para evitar falsas alarmas de puentes situados a decenas/cientos de kilómetros o ya rebasados.
    */
   public static checkClearanceHazards(
     routeCoordinates: Array<{ latitude: number; longitude: number }>,
     hazards: ClearanceHazard[],
     vehicleHeightMeters: number,
-    alertDistanceMeters: number = 1000
+    alertDistanceMeters: number = 1000,
+    currentVehiclePos?: { latitude: number; longitude: number }
   ): { hazard: ClearanceHazard; distanceMeters: number }[] {
     const conflicts: { hazard: ClearanceHazard; distanceMeters: number }[] = [];
+    if (!routeCoordinates || routeCoordinates.length === 0) {
+      return conflicts;
+    }
+
+    let startIdx = 0;
+    const alongRouteMeters: number[] = new Array(routeCoordinates.length).fill(0);
+
+    if (currentVehiclePos) {
+      let bestVehDist = Infinity;
+      for (let i = 0; i < routeCoordinates.length; i++) {
+        const d = haversine(currentVehiclePos, routeCoordinates[i]);
+        if (d < bestVehDist) {
+          bestVehDist = d;
+          startIdx = i;
+        }
+      }
+      for (let i = startIdx + 1; i < routeCoordinates.length; i++) {
+        alongRouteMeters[i] =
+          alongRouteMeters[i - 1] + haversine(routeCoordinates[i - 1], routeCoordinates[i]);
+      }
+    }
 
     hazards.forEach((hazard) => {
       // Si la altura del gálibo es menor que la del vehículo + margen de seguridad
       if (hazard.maxAllowedHeight <= vehicleHeightMeters + CLEARANCE_SAFETY_MARGIN_METERS) {
-        // Encontrar distancia mínima a la ruta
         let minDistanceToRoute = Infinity;
+        let bestVertexIdx = startIdx;
 
-        for (const coord of routeCoordinates) {
-          const dist = haversine(coord, {
+        for (let i = startIdx; i < routeCoordinates.length; i++) {
+          const dist = haversine(routeCoordinates[i], {
             latitude: hazard.latitude,
             longitude: hazard.longitude,
           });
           if (dist < minDistanceToRoute) {
             minDistanceToRoute = dist;
+            bestVertexIdx = i;
           }
         }
 
-        if (minDistanceToRoute <= alertDistanceMeters) {
+        if (currentVehiclePos) {
+          // El obstáculo debe estar sobre el trazado (<= 80m del eje) y por delante dentro del umbral
+          const distAhead = alongRouteMeters[bestVertexIdx];
+          if (minDistanceToRoute <= 80 && distAhead <= alertDistanceMeters) {
+            conflicts.push({
+              hazard,
+              distanceMeters: Math.round(distAhead),
+            });
+          }
+        } else if (minDistanceToRoute <= alertDistanceMeters) {
           conflicts.push({
             hazard,
             distanceMeters: Math.round(minDistanceToRoute),
@@ -277,10 +311,14 @@ export class VehicleRoutingService {
         return [
           'CAMPING',
           'PARKING_PERMITIDO',
+          'PERNOCTA_LIBRE',
           'AREA_DESCANSO',
           'AREA_SERVICIOS',
+          'LLENADO_AGUA',
+          'VACIADO_AGUAS',
           'MIRADOR',
           'PLAYA',
+          'MONTANA',
           'GASOLINERA_GLP',
           'LAGO',
           'CASCADA',
@@ -290,6 +328,7 @@ export class VehicleRoutingService {
           'HOTEL',
           'SUPERMERCADO',
           'LAVANDERIA',
+          'LAVADERO_COCHES',
           'FARMACIA',
           'PUNTO_PERSONALIZADO',
           'FAVORITO',
@@ -300,6 +339,7 @@ export class VehicleRoutingService {
           'MIRADOR',
           'CASCADA',
           'LAGO',
+          'MONTANA',
           'RUTA_MOTO_MONTE',
           'PISTA_4X4',
           'GASOLINERA_GLP',
@@ -307,8 +347,10 @@ export class VehicleRoutingService {
           'BAR',
           'BAR_CAFETERIA',
           'CAMPING',
-          'AREA_DESCANSO',
           'PARKING_PERMITIDO',
+          'PERNOCTA_LIBRE',
+          'AREA_DESCANSO',
+          'AREA_SERVICIOS',
           'HOTEL',
           'PUNTO_PERSONALIZADO',
           'FAVORITO',

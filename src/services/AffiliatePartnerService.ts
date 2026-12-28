@@ -7,7 +7,18 @@
  * 2. Ferries Marítimos: Balearia, Trasmediterránea / Armas, Direct Ferries (Marruecos, Baleares, Canarias).
  * 3. Seguros Especializados Camper: Allianz Camper, IATI Escapadas, CamperCover / Zalba-Caldú.
  */
-import { Linking, Clipboard } from 'react-native';
+import { Linking } from 'react-native';
+
+function copyToClipboardSafely(text: string): void {
+  try {
+    const rn = require('react-native');
+    if (rn?.Clipboard?.setString) {
+      rn.Clipboard.setString(text);
+    }
+  } catch {
+    // Clipboard unavailable in this runtime
+  }
+}
 
 export interface AffiliatePartner {
   id: string;
@@ -34,39 +45,6 @@ export interface AffiliatePartner {
 }
 
 export const AFFILIATE_PARTNERS: AffiliatePartner[] = [
-  // --- PASE FUNDADOR PIONERO (FINANCIACIÓN GOOGLE PLAY & APPLE STORE) ---
-  {
-    id: 'founder_pass_vip',
-    category: 'tech',
-    brandName: 'CamperSites Pro',
-    name: 'Pase Fundador Pionero VIP (2 Años)',
-    title: '👑 Pase Fundador Pionero • 2 Años VIP Pro',
-    badge: '⭐ SOLO 100 PLAZAS',
-    badgeText: '⭐ Solo 100 Plazas',
-    discountSummary: '19,99€ por 2 Años Completos (Ahorro >60%)',
-    discountText: '2 Años de suscripción VIP Pro (solo 0,83€/mes)',
-    description: 'Conviértete en uno de los 100 primeros miembros pioneros. Disfruta de 2 años completos de CamperSites Pro VIP y financia directamente la publicación oficial en Google Play y Apple Store.',
-    perks: [
-      '2 Años completos de acceso VIP Pro a todas las herramientas de navegación',
-      'Satélite fotorrealista Esri HD, 3D Terrarium y Rutas Valhalla sin restricciones',
-      'Insignia dorada exclusiva "Fundador Pionero" visible en tu perfil público',
-      'Acceso prioritario a betas cerradas y canal VIP con los desarrolladores',
-    ],
-    benefits: [
-      '2 Años de VIP Pro por menos de 0,83€ al mes (ahorro de más de 30€)',
-      'Impulso directo para publicar la app en Google Play y Apple Store',
-      'Comunidad exclusiva de autocaravanistas pioneros',
-    ],
-    affiliateUrl: 'https://paddlecraft5.gumroad.com/l/phjqix',
-    promoCode: 'FUNDADOR-2ANOS',
-    logoIcon: 'crown',
-    iconName: 'crown',
-    accentColor: '#10B981',
-    priority: -2,
-    limitedTimeOffer: 'Plazas Limitadas para la Comunidad',
-    utmCampaign: 'founder_pass',
-  },
-
   // --- ENERGÍA SOLAR & BATERÍAS LIFEPO4 (ECOFLOW & BLUETTI) ---
   {
     id: 'ecoflow_solar_generators',
@@ -74,9 +52,9 @@ export const AFFILIATE_PARTNERS: AffiliatePartner[] = [
     brandName: 'EcoFlow & Bluetti',
     name: 'EcoFlow Estaciones Solares LiFePO4',
     title: 'EcoFlow & Bluetti • Energía Solar 230V Portátil',
-    badge: '☀️ 10% DTO CAMPER',
-    badgeText: '☀️ 10% Dto. Camper',
-    discountSummary: 'Hasta 10% de descuento en generadores solares y placas',
+    badge: '☀️ OFERTA CAMPER',
+    badgeText: '☀️ Oferta Camper',
+    discountSummary: 'Ofertas oficiales en generadores solares y placas portátiles',
     discountText: 'Independencia energética 230V silenciosa para microondas y aire acondicionado',
     description: 'Baterías portátiles LiFePO4 de carga ultra rápida (0 a 80% en 50 min) y paneles solares plegables para no depender de tomas de camping.',
     perks: [
@@ -89,12 +67,11 @@ export const AFFILIATE_PARTNERS: AffiliatePartner[] = [
       'Silencioso: cero emisiones y sin ruidos de generadores de gasolina',
     ],
     affiliateUrl: 'https://es.ecoflow.com/',
-    promoCode: 'CAMPERPRO10',
     logoIcon: 'solar-power',
     iconName: 'solar-power',
     accentColor: '#0284C7',
     priority: -1,
-    limitedTimeOffer: '10% de Descuento Directo',
+    limitedTimeOffer: 'Promoción Energía Solar',
     utmCampaign: 'ecoflow_camper',
   },
 
@@ -153,8 +130,7 @@ export const AFFILIATE_PARTNERS: AffiliatePartner[] = [
       'Pago directo desde la app móvil sin pasar por caja',
       'Lavaderos especiales de techo alto >3.8m adaptados a campers',
     ],
-    affiliateUrl: 'https://repsol.es/particulares/vehiculo/autogas-glp/?promo=CAMPERSITESPRO',
-    promoCode: 'WAYLETCAMPER',
+    affiliateUrl: 'https://repsol.es/particulares/vehiculo/autogas-glp/',
     logoIcon: 'gas-station',
     iconName: 'gas-station',
     accentColor: '#FF6D00',
@@ -183,8 +159,7 @@ export const AFFILIATE_PARTNERS: AffiliatePartner[] = [
       'Descuento directo en lubricantes y gas embotellado de propano',
       'Áreas de descanso seguras e iluminadas para pernocta rápida',
     ],
-    affiliateUrl: 'https://cepsa.es/es/particular/cepsagow?affiliate=campersites',
-    promoCode: 'CEPSACAMPER5',
+    affiliateUrl: 'https://cepsa.es/es/particular/cepsagow',
     logoIcon: 'fuel',
     iconName: 'fuel',
     accentColor: '#D32F2F',
@@ -245,8 +220,7 @@ export const AFFILIATE_PARTNERS: AffiliatePartner[] = [
       'Descuento en billete de ida y vuelta con fecha abierta',
       'Cancelación gratuita hasta 48 horas antes del embarque',
     ],
-    affiliateUrl: 'https://trasmediterranea.es/ofertas/camper?code=CAMPERSITES',
-    promoCode: 'ARMASCAMPER',
+    affiliateUrl: 'https://trasmediterranea.es/ofertas/camper',
     logoIcon: 'ship-wheel',
     iconName: 'ship-wheel',
     accentColor: '#00796B',
@@ -277,8 +251,7 @@ export const AFFILIATE_PARTNERS: AffiliatePartner[] = [
       'Robo y daños del equipamiento camper interior (nevera, placas solares, baterías)',
       'Vehículo de sustitución camper o cobertura de noches de hotel',
     ],
-    affiliateUrl: 'https://allianz.es/seguros-camper?partner=campersitespro',
-    promoCode: 'ALLIANZCAMPER20',
+    affiliateUrl: 'https://allianz.es/seguros-camper',
     logoIcon: 'shield-car',
     iconName: 'shield-car',
     accentColor: '#1565C0',
@@ -307,8 +280,7 @@ export const AFFILIATE_PARTNERS: AffiliatePartner[] = [
       'Conductor profesional en caso de indisposición médica',
       'Gastos de cerrajería y pérdida de llaves del vehículo vivienda',
     ],
-    affiliateUrl: 'https://iatiseguros.com/seguro-escapadas/?r=campersitespro',
-    promoCode: 'IATIESCAPADAS5',
+    affiliateUrl: 'https://iatiseguros.com/seguro-escapadas/',
     logoIcon: 'car-emergency',
     iconName: 'car-emergency',
     accentColor: '#E65100',
@@ -338,8 +310,7 @@ export const AFFILIATE_PARTNERS: AffiliatePartner[] = [
       'Ahorra más de un 30% respecto a los recambios en concesionarios oficiales',
       'Compatibilidad 100% garantizada con tu chasis camper',
     ],
-    affiliateUrl: 'https://www.autodoc.es/?tag=campersitespro',
-    promoCode: 'AUTODOCCAMPER',
+    affiliateUrl: 'https://www.autodoc.es/',
     logoIcon: 'car-wrench',
     iconName: 'car-wrench',
     accentColor: '#0284C7',
@@ -371,9 +342,8 @@ export const AFFILIATE_PARTNERS: AffiliatePartner[] = [
       'Garantía de devolución oficial de Amazon',
     ],
     affiliateUrl: 'https://www.amazon.es/s?k=accesorios+autocaravana+camper&tag=campersites-21',
-    promoCode: 'AMAZONPRIME',
-    logoIcon: 'amazon',
-    iconName: 'amazon',
+    logoIcon: 'shopping',
+    iconName: 'shopping',
     accentColor: '#FF9900',
     priority: 8,
     limitedTimeOffer: 'Ofertas Diarias en Accesorios',
@@ -424,7 +394,7 @@ export class AffiliatePartnerServiceImpl {
       try {
         const canOpen = await Linking.canOpenURL(partner.deepLinkUri);
         if (canOpen) {
-          await Linking.openURL(partner.deepLinkUri);
+          await Linking.openURL(partner.deepLinkUri).catch(() => {});
           return { openedApp: true, url: partner.deepLinkUri };
         }
       } catch {
@@ -434,7 +404,7 @@ export class AffiliatePartnerServiceImpl {
 
     const finalUrl = this.buildUtmUrl(partner);
     try {
-      await Linking.openURL(finalUrl);
+      await Linking.openURL(finalUrl).catch(() => {});
     } catch {
       // In case Linking fails in test/mock environment
     }
@@ -443,7 +413,7 @@ export class AffiliatePartnerServiceImpl {
 
   public copyPromoCode(promoCode: string): void {
     if (promoCode) {
-      Clipboard.setString(promoCode);
+      copyToClipboardSafely(promoCode);
     }
   }
 }

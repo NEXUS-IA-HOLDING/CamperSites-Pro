@@ -17,16 +17,19 @@ import {
 
 interface SpeedGaugesHUDProps {
   currentSpeedKmH: number;
-  speedLimit?: number;
+  speedLimit?: number | null;
+  bottomOffset?: number;
 }
 
 export const SpeedGaugesHUD: React.FC<SpeedGaugesHUDProps> = ({
   currentSpeedKmH,
-  speedLimit = 90,
+  speedLimit = null,
+  bottomOffset = 96,
 }) => {
-  const isOverSpeed = speedLimit > 0 && currentSpeedKmH > speedLimit;
+  const hasValidLimit = speedLimit !== null && speedLimit !== undefined && speedLimit > 0;
+  const isOverSpeed = hasValidLimit && currentSpeedKmH > speedLimit!;
   const isNearLimit =
-    speedLimit > 0 && currentSpeedKmH > speedLimit - 7 && !isOverSpeed;
+    hasValidLimit && currentSpeedKmH > speedLimit! - 7 && !isOverSpeed;
 
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
@@ -63,9 +66,9 @@ export const SpeedGaugesHUD: React.FC<SpeedGaugesHUDProps> = ({
   const displaySpeed = Math.max(0, Math.round(currentSpeedKmH));
 
   return (
-    <View style={styles.container} pointerEvents="box-none">
-      {/* 1. SEÑAL REDONDA DGT: LÍMITE DE VELOCIDAD */}
-      {speedLimit > 0 && (
+    <View style={[styles.container, { bottom: bottomOffset }]} pointerEvents="box-none">
+      {/* 1. SEÑAL REDONDA DGT: LÍMITE DE VELOCIDAD (solo si hay límite real conocido) */}
+      {hasValidLimit && (
         <View style={styles.speedLimitSign}>
           <Text style={styles.speedLimitText}>{speedLimit}</Text>
         </View>
@@ -94,10 +97,10 @@ const styles = StyleSheet.create({
   container: {
     position: 'absolute',
     left: 14,
-    top: Platform.OS === 'ios' ? 175 : 150,
+    bottom: 96,
     zIndex: 90,
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
   // Señal oficial DGT (círculo blanco con grueso borde rojo)
   speedLimitSign: {

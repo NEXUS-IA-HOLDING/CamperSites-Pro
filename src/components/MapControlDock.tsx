@@ -11,6 +11,7 @@ import {
   ScrollView,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MapStyleType } from '../types/assistant';
 
 export interface MapControlDockProps {
@@ -19,6 +20,7 @@ export interface MapControlDockProps {
   isFullScreen?: boolean;
   isSimulating?: boolean;
   camera3DMode?: boolean;
+  bottomOffset?: number;
   onSelectMapStyle: (style: MapStyleType) => void;
   onRecenterGPS: () => void;
   onOpenReportIncident: () => void;
@@ -58,6 +60,7 @@ export const MapControlDock: React.FC<MapControlDockProps> = ({
   isFullScreen = false,
   isSimulating = false,
   camera3DMode = false,
+  bottomOffset,
   onSelectMapStyle,
   onRecenterGPS,
   onOpenReportIncident,
@@ -74,6 +77,7 @@ export const MapControlDock: React.FC<MapControlDockProps> = ({
   onOpenDimensions,
   onOpenQuickWaypoints,
 }) => {
+  const insets = useSafeAreaInsets();
   const [layersOpen, setLayersOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
 
@@ -99,8 +103,10 @@ export const MapControlDock: React.FC<MapControlDockProps> = ({
     }
   };
 
+  const resolvedBottom = bottomOffset ?? Math.max(insets.bottom, 16) + 92;
+
   return (
-    <View style={styles.dockWrapper} pointerEvents="box-none">
+    <View style={[styles.dockWrapper, { bottom: resolvedBottom }]} pointerEvents="box-none">
       {/* Menú Lateral Flotante de Capas (Aparece a la izquierda del dock) */}
       {layersOpen && (
         <View style={styles.layersFlyout}>

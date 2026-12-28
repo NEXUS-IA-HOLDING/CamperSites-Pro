@@ -48,33 +48,6 @@ const generateICS = (trip: Trip): string => {
   return lines.join('\r\n');
 };
 
-// Conversión de coordenadas a tiles OSM/Mapbox
-const lon2tile = (lon: number, zoom: number) =>
-  Math.floor(((lon + 180) / 360) * Math.pow(2, zoom));
-const lat2tile = (lat: number, zoom: number) =>
-  Math.floor(
-    ((1 - Math.log(Math.tan((lat * Math.PI) / 180) + 1 / Math.cos((lat * Math.PI) / 180)) / Math.PI) / 2) *
-      Math.pow(2, zoom),
-  );
-
-const calculateTiles = (
-  minLat: number, maxLat: number,
-  minLng: number, maxLng: number,
-  zoom: number,
-): { z: number; x: number; y: number }[] => {
-  const tiles: { z: number; x: number; y: number }[] = [];
-  const xMin = lon2tile(minLng, zoom);
-  const xMax = lon2tile(maxLng, zoom);
-  const yMin = lat2tile(maxLat, zoom); // lat invertida en tiles
-  const yMax = lat2tile(minLat, zoom);
-  for (let x = xMin; x <= xMax; x++) {
-    for (let y = yMin; y <= yMax; y++) {
-      tiles.push({ z: zoom, x, y });
-    }
-  }
-  return tiles;
-};
-
 // ─── Tipos ───────────────────────────────────────────────────────────────────
 
 interface Location {
@@ -431,9 +404,7 @@ export const TripPlanner = () => {
 
 export const OfflineManager = () => {
   const [downloadedRegions, setDownloadedRegions] = useState<Region[]>([]);
-  const [downloadProgress, setDownloadProgress] = useState(0);
   const [downloading, setDownloading] = useState(false);
-  const [currentRegion, setCurrentRegion] = useState('');
 
   useEffect(() => {
     loadDownloadedRegions();
@@ -453,51 +424,31 @@ export const OfflineManager = () => {
 
   const downloadRegion = async (region: Region) => {
     if (isDownloaded(region.id)) {
-      Alert.alert('Ya descargado', `${region.name} ya está disponible offline.`);
+      Alert.alert('Ya guardada', `${region.name} ya está marcada en tus regiones offline.`);
       return;
     }
     setDownloading(true);
-    setCurrentRegion(region.name);
-    setDownloadProgress(0);
 
     try {
-      const { minLat, maxLat, minLng, maxLng } = region.bounds;
-      const tiles = calculateTiles(minLat, maxLat, minLng, maxLng, 10); // zoom 10 = ligero
-      let downloaded = 0;
-
-      for (const tile of tiles) {
-        const url = `https://tile.openstreetmap.org/${tile.z}/${tile.x}/${tile.y}.png`;
-        try {
-          const response = await fetch(url);
-          if (response.ok) {
-            // Guardamos la URL para referencia offline (tiles reales requieren lib nativa)
-            await AsyncStorage.setItem(`tile_ref_${tile.z}_${tile.x}_${tile.y}`, url);
-          }
-        } catch {
-          // Tile individual fallida — continuar
-        }
-        downloaded++;
-        setDownloadProgress(Math.round((downloaded / tiles.length) * 100));
-      }
-
       const updated = [...downloadedRegions, region];
       setDownloadedRegions(updated);
       await AsyncStorage.setItem('offline_regions', JSON.stringify(updated));
-      Alert.alert('✅ Descarga completada', `${region.name} disponible offline.`);
+      Alert.alert(
+        'Región Offline Guardada',
+        `Se han guardado los metadatos y límites de ${region.name} para consulta rápida de puntos locales. Los mapas visuales completos requieren caché previa del visor.`
+      );
     } catch (e) {
       console.error('downloadRegion error:', e);
-      Alert.alert('Error', 'No se pudo completar la descarga.');
+      Alert.alert('Error', 'No se pudo guardar la región offline.');
     } finally {
       setDownloading(false);
-      setDownloadProgress(0);
-      setCurrentRegion('');
     }
   };
 
   const deleteRegion = async (regionId: string) => {
     Alert.alert(
       'Eliminar región',
-      '¿Eliminar los datos offline de esta región?',
+      '¿Eliminar esta región offline guardada?',
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -518,49 +469,41 @@ export const OfflineManager = () => {
   };
 
   return (
-    <ScrollView style={styles.container}>
-      <Text style={styles.title}>Mapas Offline</Text>
+    <ScrollView
+      style={styles.darkContainer}
+      contentContainerStyle={{ paddingBottom: 110 }}
+      showsVerticalScrollIndicator={false}>
+      <Text style={styles.darkHeading}>Regiones Offline (Puntos Locales)</Text>
 
       <View style={styles.regionList}>
         {REGIONS.map(region => (
           <TouchableOpacity
             key={region.id}
-            style={[styles.regionCard, isDownloaded(region.id) && styles.regionDownloaded]}
+            style={[styles.darkRegionCard, isDownloaded(region.id) && styles.darkRegionDownloaded]}
             onPress={() => downloadRegion(region)}
             disabled={downloading}>
             <Icon
-              name={isDownloaded(region.id) ? 'check-circle' : 'download'}
-              size={28}
-              color={isDownloaded(region.id) ? '#2E7D32' : '#1976D2'}
+              name={isDownloaded(region.id) ? 'check-circle' : 'bookmark-plus-outline'}
+              size={26}
+              color={isDownloaded(region.id) ? '#10B981' : '#38BDF8'}
             />
-            <Text style={styles.regionName}>{region.name}</Text>
-            <Text style={styles.regionSize}>
-              {isDownloaded(region.id) ? 'Descargado' : 'Descargar'}
+            <Text style={styles.darkRegionName}>{region.name}</Text>
+            <Text style={styles.darkRegionSize}>
+              {isDownloaded(region.id) ? 'Guardada' : 'Guardar'}
             </Text>
           </TouchableOpacity>
         ))}
       </View>
 
-      {downloading && (
-        <View style={styles.progress}>
-          <Text style={styles.progressText}>
-            Descargando {currentRegion}... {downloadProgress}%
-          </Text>
-          <View style={styles.progressBar}>
-            <View style={[styles.progressFill, { width: `${downloadProgress}%` as any }]} />
-          </View>
-        </View>
-      )}
-
       {downloadedRegions.length > 0 && (
         <View style={styles.downloadedSection}>
-          <Text style={styles.downloadedTitle}>Regiones Descargadas</Text>
+          <Text style={styles.darkDownloadedTitle}>Regiones Guardadas</Text>
           {downloadedRegions.map(region => (
-            <View key={region.id} style={styles.downloadedItem}>
-              <Icon name="check-circle" size={20} color="#2E7D32" />
-              <Text style={styles.downloadedName}>{region.name}</Text>
+            <View key={region.id} style={styles.darkDownloadedItem}>
+              <Icon name="check-circle" size={20} color="#10B981" />
+              <Text style={styles.darkDownloadedName}>{region.name}</Text>
               <TouchableOpacity onPress={() => deleteRegion(region.id)}>
-                <Icon name="delete" size={20} color="#D32F2F" />
+                <Icon name="delete" size={20} color="#EF4444" />
               </TouchableOpacity>
             </View>
           ))}
@@ -648,63 +591,66 @@ export const AdvancedFavorites = () => {
   };
 
   return (
-    <ScrollView style={styles.container}>
-      <Text style={styles.heading}>Mis Favoritos</Text>
+    <ScrollView
+      style={styles.darkContainer}
+      contentContainerStyle={{ paddingBottom: 110 }}
+      showsVerticalScrollIndicator={false}>
+      <Text style={styles.darkHeading}>Carpetas de Favoritos</Text>
 
       {folders.map(folder => (
-        <View key={folder.id} style={[styles.folder, { borderLeftColor: folder.color }]}>
+        <View key={folder.id} style={[styles.darkFolder, { borderLeftColor: folder.color }]}>
           <View style={styles.folderHeader}>
             <View style={styles.folderTitle}>
               <View style={[styles.colorDot, { backgroundColor: folder.color }]} />
-              <Text style={styles.folderName}>{folder.name}</Text>
-              <Text style={styles.folderCount}>({folder.locations.length})</Text>
+              <Text style={styles.darkFolderName}>{folder.name}</Text>
+              <Text style={styles.darkFolderCount}>({folder.locations.length})</Text>
             </View>
             <View style={styles.folderActions}>
               <TouchableOpacity onPress={() => shareFolder(folder)} style={styles.actionIcon}>
-                <Icon name="share-variant" size={18} color="#1976D2" />
+                <Icon name="share-variant" size={18} color="#38BDF8" />
               </TouchableOpacity>
               <TouchableOpacity onPress={() => deleteFolder(folder.id)} style={styles.actionIcon}>
-                <Icon name="delete" size={18} color="#D32F2F" />
+                <Icon name="delete" size={18} color="#EF4444" />
               </TouchableOpacity>
             </View>
           </View>
 
           {folder.locations.length === 0 && (
-            <Text style={styles.emptyFolder}>Sin ubicaciones aún</Text>
+            <Text style={styles.darkEmptyFolder}>Sin ubicaciones aún</Text>
           )}
 
           {folder.locations.map(loc => (
             <View key={loc.id} style={styles.favLocation}>
               <Icon name="map-marker" size={18} color={folder.color} />
-              <Text style={styles.favLocationName}>{loc.name}</Text>
+              <Text style={styles.darkFavLocationName}>{loc.name}</Text>
             </View>
           ))}
         </View>
       ))}
 
       {showNewFolder ? (
-        <View style={styles.newFolderForm}>
+        <View style={styles.darkNewFolderForm}>
           <TextInput
             placeholder="Nombre de la carpeta"
-            placeholderTextColor="#9E9E9E"
+            placeholderTextColor="#64748B"
             value={newFolderName}
             onChangeText={setNewFolderName}
-            style={styles.newFolderInput}
+            style={styles.darkNewFolderInput}
             autoFocus
           />
           <View style={styles.newFolderButtons}>
-            <TouchableOpacity style={styles.cancelBtn} onPress={() => setShowNewFolder(false)}>
-              <Text style={styles.cancelBtnText}>Cancelar</Text>
+            <TouchableOpacity style={styles.darkCancelBtn} onPress={() => setShowNewFolder(false)}>
+              <Text style={styles.darkCancelBtnText}>Cancelar</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.createBtn} onPress={createFolder}>
+            <TouchableOpacity style={styles.darkCreateBtn} onPress={createFolder}>
               <Text style={styles.createBtnText}>Crear</Text>
             </TouchableOpacity>
           </View>
         </View>
       ) : (
-        <TouchableOpacity style={styles.createFolderBtn} onPress={() => setShowNewFolder(true)}>
-          <Icon name="folder-plus" size={22} color="#2E7D32" />
-          <Text style={styles.createFolderText}>Nueva Carpeta</Text>
+        <TouchableOpacity style={styles.darkCreateFolderBtn} onPress={() => setShowNewFolder(true)}>
+          <Icon name="folder-plus" size={22} color="#10B981" />
+          <Text style={styles.darkCreateFolderText}>Crear carpeta</Text>
         </TouchableOpacity>
       )}
     </ScrollView>
@@ -826,8 +772,10 @@ export const StatsAndAchievements = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F5F5', padding: 16 },
+  darkContainer: { flex: 1, backgroundColor: '#0F172A', padding: 16 },
   title: { fontSize: 20, fontWeight: '700', color: '#1A1A2E', marginBottom: 16 },
   heading: { fontSize: 22, fontWeight: '800', color: '#1A1A2E', marginBottom: 20 },
+  darkHeading: { fontSize: 22, fontWeight: '800', color: '#F8FAFC', marginBottom: 20 },
 
   // Multi-destino
   waypoint: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#FFF', padding: 12, borderRadius: 8, marginBottom: 8, elevation: 1 },
@@ -870,6 +818,27 @@ const styles = StyleSheet.create({
   downloadedTitle: { fontSize: 15, fontWeight: '700', color: '#1A1A2E', marginBottom: 10 },
   downloadedItem: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#FFF', padding: 12, borderRadius: 8, marginBottom: 8 },
   downloadedName: { flex: 1, fontSize: 14, color: '#333' },
+  darkRegionCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#1E293B', padding: 16, borderRadius: 12, borderWidth: 1, borderColor: '#334155' },
+  darkRegionDownloaded: { borderColor: '#10B981', backgroundColor: 'rgba(16, 185, 129, 0.12)' },
+  darkRegionName: { flex: 1, fontSize: 15, fontWeight: '600', color: '#F8FAFC' },
+  darkRegionSize: { fontSize: 12, color: '#94A3B8', fontWeight: '600' },
+  darkDownloadedTitle: { fontSize: 15, fontWeight: '700', color: '#F8FAFC', marginBottom: 10 },
+  darkDownloadedItem: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#1E293B', padding: 12, borderRadius: 10, marginBottom: 8, borderWidth: 1, borderColor: '#334155' },
+  darkDownloadedName: { flex: 1, fontSize: 14, color: '#F8FAFC' },
+
+  // Favorites (Dark Cockpit)
+  darkFolder: { backgroundColor: '#1E293B', borderRadius: 12, padding: 16, marginBottom: 12, borderLeftWidth: 4, borderWidth: 1, borderColor: '#334155' },
+  darkFolderName: { fontSize: 15, fontWeight: '700', color: '#F8FAFC' },
+  darkFolderCount: { fontSize: 13, color: '#94A3B8' },
+  darkEmptyFolder: { fontSize: 12, color: '#64748B', fontStyle: 'italic', marginBottom: 4 },
+  darkFavLocationName: { fontSize: 13, color: '#E2E8F0' },
+  darkNewFolderForm: { backgroundColor: '#1E293B', padding: 16, borderRadius: 12, marginBottom: 12, borderWidth: 1, borderColor: '#334155' },
+  darkNewFolderInput: { backgroundColor: '#0F172A', borderWidth: 1, borderColor: '#334155', borderRadius: 8, padding: 10, fontSize: 14, color: '#F8FAFC', marginBottom: 12 },
+  darkCancelBtn: { flex: 1, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: '#475569', alignItems: 'center' },
+  darkCancelBtnText: { color: '#CBD5E1', fontWeight: '600' },
+  darkCreateBtn: { flex: 1, padding: 10, borderRadius: 8, backgroundColor: '#10B981', alignItems: 'center' },
+  darkCreateFolderBtn: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, backgroundColor: '#1E293B', borderRadius: 12, borderWidth: 1, borderColor: '#10B981', marginBottom: 24 },
+  darkCreateFolderText: { fontSize: 14, color: '#10B981', fontWeight: '700' },
 
   // Favorites
   folder: { backgroundColor: '#FFF', borderRadius: 10, padding: 16, marginBottom: 12, elevation: 2, borderLeftWidth: 4 },

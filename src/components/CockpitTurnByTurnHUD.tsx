@@ -18,12 +18,15 @@ import {
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { AudioAlertMode, TachographStatus } from '../types/assistant';
 
+type ManeuverType = 'turn-right' | 'turn-left' | 'straight' | 'roundabout' | 'merge' | 'u-turn' | 'arrive' | 'fork';
+
 interface CockpitTurnByTurnHUDProps {
   instruction?: string;
   roadName?: string;
   distanceToTurnMeters?: number;
-  maneuverType?: 'turn-right' | 'turn-left' | 'straight' | 'roundabout' | 'merge' | 'u-turn' | 'arrive' | 'fork';
-  speedLimitKmH?: number;
+  maneuverType?: ManeuverType;
+  nextStep?: { instruction: string; maneuverType?: ManeuverType } | null;
+  speedLimitKmH?: number | null;
   currentSpeedKmH?: number;
   remainingDistanceKm: number;
   remainingMinutes: number;
@@ -47,8 +50,9 @@ export const CockpitTurnByTurnHUD: React.FC<CockpitTurnByTurnHUDProps> = ({
   roadName,
   distanceToTurnMeters = 350,
   maneuverType = 'straight',
-  speedLimitKmH = 90,
-  currentSpeedKmH,
+  nextStep,
+  speedLimitKmH: _speedLimitKmH,
+  currentSpeedKmH: _currentSpeedKmH,
   remainingDistanceKm,
   remainingMinutes,
   etaString,
@@ -65,8 +69,8 @@ export const CockpitTurnByTurnHUD: React.FC<CockpitTurnByTurnHUDProps> = ({
   onToggleNightMode,
   onOpenTachographDetails,
 }) => {
-  const getManeuverIcon = () => {
-    switch (maneuverType) {
+  const getManeuverIcon = (type: ManeuverType = maneuverType) => {
+    switch (type) {
       case 'turn-right': return 'arrow-top-right-thick';
       case 'turn-left': return 'arrow-top-left-thick';
       case 'roundabout': return 'rotate-right';
@@ -112,12 +116,23 @@ export const CockpitTurnByTurnHUD: React.FC<CockpitTurnByTurnHUDProps> = ({
             </Text>
           </View>
         </View>
-
-        {/* Señal de límite de velocidad redonda DGT y velocímetro actual */}
-        <View style={styles.speedLimitSign}>
-          <Text style={styles.speedLimitNumber}>{speedLimitKmH}</Text>
-        </View>
       </View>
+
+      {/* Maniobra Secundaria ("Luego: ...") */}
+      {nextStep && nextStep.instruction ? (
+        <View style={styles.nextStepStrip}>
+          <Text style={styles.nextStepPrefix}>Luego:</Text>
+          <Icon
+            name={getManeuverIcon(nextStep.maneuverType || 'straight')}
+            size={15}
+            color="#38BDF8"
+            style={{ marginHorizontal: 5 }}
+          />
+          <Text style={styles.nextStepText} numberOfLines={1}>
+            {nextStep.instruction}
+          </Text>
+        </View>
+      ) : null}
 
       {/* Alerta de Desvío de Ruta / Recálculo */}
       {isOffRoute && (
@@ -156,7 +171,7 @@ export const CockpitTurnByTurnHUD: React.FC<CockpitTurnByTurnHUDProps> = ({
         <View style={styles.statDivider} />
 
         <View style={styles.statPod}>
-          <Text style={styles.statValue}>{etaString || '18:45'}</Text>
+          <Text style={styles.statValue}>{etaString || '--:--'}</Text>
           <Text style={styles.statLabel}>LLEGADA</Text>
         </View>
 
@@ -245,11 +260,30 @@ export const CockpitTurnByTurnHUD: React.FC<CockpitTurnByTurnHUDProps> = ({
 
 const styles = StyleSheet.create({
   hudContainer: {
-    position: 'absolute',
-    top: Platform.OS === 'ios' ? 48 : 20,
-    left: 14,
-    right: 14,
+    width: '100%',
     zIndex: 120,
+  },
+  nextStepStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(15, 23, 42, 0.92)',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.25)',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    marginTop: 5,
+  },
+  nextStepPrefix: {
+    color: '#94A3B8',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  nextStepText: {
+    color: '#E2E8F0',
+    fontSize: 11,
+    fontWeight: '700',
+    flex: 1,
   },
   maneuverCard: {
     flexDirection: 'row',

@@ -52,10 +52,10 @@ export const CamperRewardsModal: React.FC<CamperRewardsModalProps> = ({
   const [activeTab, setActiveTab] = useState<'pyramid' | 'catalog' | 'earn'>('pyramid');
   const [copiedCoupon, setCopiedCoupon] = useState<string | null>(null);
 
-  // Velocidad activa (sincronizada con props y GPS directo como resguardo, con filtro deadband < 4.5 km/h)
+  // Velocidad activa (sincronizada con props y GPS directo como resguardo, con umbral STATIONARY_SPEED_THRESHOLD_KMH)
   const [liveSpeedKmH, setLiveSpeedKmH] = useState(() => {
     const initialRaw = Math.max(0, currentSpeedKmH || 0);
-    return initialRaw < 4.5 ? 0.0 : initialRaw;
+    return initialRaw <= STATIONARY_SPEED_THRESHOLD_KMH ? 0.0 : initialRaw;
   });
 
   // Estado de simulación de anuncio
@@ -66,14 +66,18 @@ export const CamperRewardsModal: React.FC<CamperRewardsModalProps> = ({
   const watchId = useRef<number | null>(null);
 
   const fetchProfile = async () => {
-    const data = await camperRewardsService.getProfile();
-    setProfile(data);
+    try {
+      const data = await camperRewardsService.getProfile();
+      setProfile(data);
+    } catch {
+      // Maintain UI responsiveness
+    }
   };
 
-  // Mantener sincronizado liveSpeedKmH con prop con filtro deadband (< 4.5 km/h -> 0.0 km/h)
+  // Mantener sincronizado liveSpeedKmH con prop con filtro deadband (<= STATIONARY_SPEED_THRESHOLD_KMH -> 0.0 km/h)
   useEffect(() => {
     const rawSpd = Math.max(0, currentSpeedKmH || 0);
-    const spd = rawSpd < 4.5 ? 0.0 : rawSpd;
+    const spd = rawSpd <= STATIONARY_SPEED_THRESHOLD_KMH ? 0.0 : rawSpd;
     setLiveSpeedKmH(spd);
     rewardedAdSimulationEngine.updateSpeed(spd);
   }, [currentSpeedKmH]);
@@ -88,8 +92,8 @@ export const CamperRewardsModal: React.FC<CamperRewardsModalProps> = ({
           (pos) => {
             const rawSpeed = pos.coords.speed;
             const spd = rawSpeed && rawSpeed > 0 ? rawSpeed * 3.6 : 0;
-            // Filtro deadband: suprime deriva GPS estática en parado (< 4.5 km/h)
-            const normalized = spd < 4.5 ? 0.0 : spd;
+            // Filtro deadband: suprime deriva GPS estática en parado (<= STATIONARY_SPEED_THRESHOLD_KMH)
+            const normalized = spd <= STATIONARY_SPEED_THRESHOLD_KMH ? 0.0 : spd;
             setLiveSpeedKmH(normalized);
             rewardedAdSimulationEngine.updateSpeed(normalized);
           },
@@ -231,14 +235,34 @@ export const CamperRewardsModal: React.FC<CamperRewardsModalProps> = ({
     Alert.alert('📋 Copiado', `El código ${code} ha sido copiado al portapapeles.`);
   };
 
-  if (!profile) return null;
-
-  const currentTier = camperRewardsService.getTier(profile.totalPoints);
+  const currentTier = profile ? camperRewardsService.getTier(profile.totalPoints) : REWARD_TIERS.rookie;
   const vehicleIsMoving = isVehicleMoving(liveSpeedKmH);
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.overlay}>
+        {!profile ? (
+          <View style={[styles.container, { justifyContent: 'space-between' }]}>
+            <View style={styles.header}>
+              <View style={styles.headerLeft}>
+                <Text style={styles.tierBadge}>🏆</Text>
+                <View>
+                  <Text style={styles.headerTitle}>CamperRewards</Text>
+                  <Text style={styles.headerSubtitle}>Cargando perfil de puntos...</Text>
+                </View>
+              </View>
+              <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
+                <Icon name="close" size={24} color="#FFF" />
+              </TouchableOpacity>
+            </View>
+            <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+              <ActivityIndicator size="large" color="#00E676" />
+              <Text style={{ color: '#94A3B8', marginTop: 12, fontSize: 13 }}>
+                Cargando CamperPoints y recompensas...
+              </Text>
+            </View>
+          </View>
+        ) : (
         <View style={styles.container}>
           {/* AVISO DE CONDUCCIÓN SEGURA / BLOQUEO POR VELOCIDAD */}
           {vehicleIsMoving && (
@@ -501,8 +525,8 @@ export const CamperRewardsModal: React.FC<CamperRewardsModalProps> = ({
                     style={[styles.actionBtn, { backgroundColor: '#10B981' }]}
                     onPress={() => {
                       Share.share({
-                        title: 'Únete a CamperSites Pro con Descuento',
-                        message: '¡Hola! Te invito a probar CamperSites Pro, la app de navegación GPS especializada para autocaravanas y campers. Descárgala o activa tu suscripción anual con un 20% de descuento directo aquí: https://paddlecraft5.gumroad.com/l/phjqix',
+                        title: 'Únete a CamperSites Pro',
+                        message: '¡Hola! Te invito a probar CamperSites Pro, la app de navegación GPS especializada para autocaravanas y campers. Descubre más en: https://nexus-ia-holding.github.io/CamperSites-Pro/',
                       }).catch(() => {});
                     }}>
                     <Text style={[styles.actionBtnText, { color: '#0F172A', fontWeight: '900' }]}>
@@ -563,70 +587,69 @@ export const CamperRewardsModal: React.FC<CamperRewardsModalProps> = ({
             )}
           </ScrollView>
         </View>
+        )}
 
-        {/* MODAL SIMULADOR DE ANUNCIO RECOMPENSADO */}
+        {/* OVERLAY INLINE SIMULADOR DE ANUNCIO RECOMPENSADO (Sin Modal anidado) */}
         {isSimulatingAd && activeSponsor && (
-          <Modal transparent animationType="fade" visible={isSimulatingAd}>
-            <View style={styles.adModalOverlay}>
-              <View style={styles.adModalCard}>
-                {/* Header Anuncio */}
-                <View style={styles.adModalHeader}>
-                  <View style={styles.adSponsorTag}>
-                    <Text style={styles.adSponsorTagText}>{activeSponsor.badge}</Text>
-                  </View>
-                  <TouchableOpacity style={styles.adCloseBtn} onPress={handleCancelAd}>
-                    <Icon name="close" size={20} color="#CBD5E1" />
-                  </TouchableOpacity>
+          <View style={[StyleSheet.absoluteFill, styles.adModalOverlay]}>
+            <View style={styles.adModalCard}>
+              {/* Header Anuncio */}
+              <View style={styles.adModalHeader}>
+                <View style={styles.adSponsorTag}>
+                  <Text style={styles.adSponsorTagText}>{activeSponsor.badge}</Text>
+                </View>
+                <TouchableOpacity style={styles.adCloseBtn} onPress={handleCancelAd}>
+                  <Icon name="close" size={20} color="#CBD5E1" />
+                </TouchableOpacity>
+              </View>
+
+              {/* Banner Central */}
+              <View style={styles.adBody}>
+                <View
+                  style={[
+                    styles.adIconContainer,
+                    { backgroundColor: activeSponsor.accentColor + '20' },
+                  ]}>
+                  <Icon
+                    name={activeSponsor.logoIcon}
+                    size={54}
+                    color={activeSponsor.accentColor}
+                  />
                 </View>
 
-                {/* Banner Central */}
-                <View style={styles.adBody}>
-                  <View
-                    style={[
-                      styles.adIconContainer,
-                      { backgroundColor: activeSponsor.accentColor + '20' },
-                    ]}>
-                    <Icon
-                      name={activeSponsor.logoIcon}
-                      size={54}
-                      color={activeSponsor.accentColor}
+                <Text style={styles.adSponsorName}>{activeSponsor.name}</Text>
+                <Text style={styles.adHeadline}>{activeSponsor.headline}</Text>
+                <Text style={styles.adTagline}>{activeSponsor.tagline}</Text>
+
+                {/* Contador y Barra de Progreso */}
+                <View style={styles.adTimerWrap}>
+                  <View style={styles.adTimerBadge}>
+                    <Icon name="timer-sand" size={18} color="#FFD600" />
+                    <Text style={styles.adTimerText}>
+                      Recompensa en {adCountdown}s
+                    </Text>
+                  </View>
+                  <View style={styles.adProgressBarBackground}>
+                    <View
+                      style={[
+                        styles.adProgressBarFill,
+                        {
+                          width: `${((AD_SIMULATION_DURATION_SECONDS - adCountdown) / AD_SIMULATION_DURATION_SECONDS) * 100}%`,
+                        },
+                      ]}
                     />
                   </View>
-
-                  <Text style={styles.adSponsorName}>{activeSponsor.name}</Text>
-                  <Text style={styles.adHeadline}>{activeSponsor.headline}</Text>
-                  <Text style={styles.adTagline}>{activeSponsor.tagline}</Text>
-
-                  {/* Contador y Barra de Progreso */}
-                  <View style={styles.adTimerWrap}>
-                    <View style={styles.adTimerBadge}>
-                      <Icon name="timer-sand" size={18} color="#FFD600" />
-                      <Text style={styles.adTimerText}>
-                        Recompensa en {adCountdown}s
-                      </Text>
-                    </View>
-                    <View style={styles.adProgressBarBackground}>
-                      <View
-                        style={[
-                          styles.adProgressBarFill,
-                          {
-                            width: `${((AD_SIMULATION_DURATION_SECONDS - adCountdown) / AD_SIMULATION_DURATION_SECONDS) * 100}%`,
-                          },
-                        ]}
-                      />
-                    </View>
-                  </View>
-                </View>
-
-                {/* Footer Anuncio */}
-                <View style={styles.adFooter}>
-                  <Text style={styles.adSafetyNotice}>
-                    🛡️ Conducción Segura CamperSites • Vigilancia activa de velocidad
-                  </Text>
                 </View>
               </View>
+
+              {/* Footer Anuncio */}
+              <View style={styles.adFooter}>
+                <Text style={styles.adSafetyNotice}>
+                  🛡️ Conducción Segura CamperSites • Vigilancia activa de velocidad
+                </Text>
+              </View>
             </View>
-          </Modal>
+          </View>
         )}
       </View>
     </Modal>
@@ -1024,7 +1047,8 @@ const styles = StyleSheet.create({
 
   // ESTILOS DEL SIMULADOR DE ANUNCIOS RECOMPENSADOS
   adModalOverlay: {
-    flex: 1,
+    zIndex: 50,
+    elevation: 50,
     backgroundColor: 'rgba(0,0,0,0.92)',
     justifyContent: 'center',
     alignItems: 'center',

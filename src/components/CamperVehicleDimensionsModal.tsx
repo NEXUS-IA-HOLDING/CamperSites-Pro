@@ -23,6 +23,7 @@ import {
 import { OfflineMapTileService } from '../services/OfflineMapTileService';
 import { VehicleCatalogModal } from './VehicleCatalogModal';
 import { UserVehicleSetup } from '../services/VehicleCatalogService';
+import { VehiclePersistenceService } from '../services/VehiclePersistenceService';
 
 interface Props {
   visible: boolean;
@@ -66,6 +67,18 @@ export const CamperVehicleDimensionsModal: React.FC<Props> = ({
       excludeTolls,
     };
     await CamperValhallaRoutingService.saveVehicleDimensions(updated);
+    await VehiclePersistenceService.saveMasterState({
+      dimensions: updated,
+      vehicleConfig: {
+        height: updated.height.toFixed(2),
+        width: updated.width.toFixed(2),
+        length: updated.length.toFixed(2),
+        weight: String(Math.round(updated.weight * 1000)),
+      },
+      drivingPreferences: {
+        avoidTolls: Boolean(updated.excludeTolls),
+      },
+    });
     Alert.alert(
       'Gálibo Actualizado',
       `Dimensiones guardadas:\nAltura: ${updated.height}m | Ancho: ${updated.width}m\nLargo: ${updated.length}m | Peso: ${updated.weight}t\n\nEl motor de rutas Valhalla esquivará automáticamente cualquier obstáculo menor a ${updated.height}m.`
@@ -78,19 +91,17 @@ export const CamperVehicleDimensionsModal: React.FC<Props> = ({
 
   const handleDownloadOfflineZone = async () => {
     if (!currentLocation) {
-      Alert.alert('Ubicación requerida', 'Activa el GPS para descargar la cuadrícula de satélite de tu zona.');
+      Alert.alert('Ubicación requerida', 'Activa el GPS para guardar los metadatos de tu zona local.');
       return;
     }
     setIsDownloadingOffline(true);
-    const radius = 0.35; // ~40km de cobertura
-    const minLat = currentLocation.latitude - radius;
-    const maxLat = currentLocation.latitude + radius;
-    const minLng = currentLocation.longitude - radius;
-    const maxLng = currentLocation.longitude + radius;
+    try {
+      const radius = 0.35; // ~40km de cobertura
+      const minLat = currentLocation.latitude - radius;
+      const maxLat = currentLocation.latitude + radius;
+      const minLng = currentLocation.longitude - radius;
+      const maxLng = currentLocation.longitude + radius;
 
-    const estimate = OfflineMapTileService.estimateRegionTiles(minLat, maxLat, minLng, maxLng, 10, 14);
-
-    setTimeout(async () => {
       await OfflineMapTileService.saveDownloadedRegion({
         id: `offline-zone-${Date.now()}`,
         name: `Zona Local (${currentLocation.latitude.toFixed(2)}, ${currentLocation.longitude.toFixed(2)})`,
@@ -100,21 +111,25 @@ export const CamperVehicleDimensionsModal: React.FC<Props> = ({
         maxLng,
         minZoom: 10,
         maxZoom: 14,
-        tileCountEstimate: estimate.tileCount,
-        sizeMBEstimate: estimate.sizeMB,
+        tileCountEstimate: 0,
+        sizeMBEstimate: 0,
         downloadedAt: new Date().toISOString(),
         isCompleted: true,
       });
-      setIsDownloadingOffline(false);
       Alert.alert(
-        'Cuadrícula Satelital Guardada',
-        `Se han descargado ${estimate.tileCount} fragmentos satelitales (${estimate.sizeMB} MB) para navegación sin cobertura 4G/5G en tu zona.`
+        'Zona Offline Local Guardada',
+        'Se han guardado las coordenadas de tu zona en la bóveda offline para consultar puntos y servicios sin cobertura. Los mapas vectoriales/satelitales completos requieren caché previa del visor o conexión.'
       );
-    }, 1200);
+    } catch {
+      Alert.alert('Error', 'No se pudieron guardar los metadatos de la zona offline.');
+    } finally {
+      setIsDownloadingOffline(false);
+    }
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <>
+    <Modal visible={visible && !showCatalogModal} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View style={styles.sheetContainer}>
           {/* Header */}
@@ -273,16 +288,16 @@ export const CamperVehicleDimensionsModal: React.FC<Props> = ({
               />
             </View>
 
-            {/* Botón Descarga Satélite Offline */}
+            {/* Botón Guardar Zona Offline Local */}
             <TouchableOpacity
               style={styles.offlineBtn}
               onPress={handleDownloadOfflineZone}
               disabled={isDownloadingOffline}>
-              <Icon name="cloud-download" size={20} color="#38BDF8" />
+              <Icon name="map-marker-check-outline" size={20} color="#38BDF8" />
               <Text style={styles.offlineBtnText}>
                 {isDownloadingOffline
-                  ? 'Descargando Cuadrícula Satelital...'
-                  : 'Descargar Satélite Offline de esta Zona'}
+                  ? 'Guardando Zona Local...'
+                  : 'Guardar Zona Offline Local (Puntos)'}
               </Text>
             </TouchableOpacity>
 
@@ -298,19 +313,20 @@ export const CamperVehicleDimensionsModal: React.FC<Props> = ({
           </View>
         </View>
       </View>
-
-      <VehicleCatalogModal
-        visible={showCatalogModal}
-        onClose={() => setShowCatalogModal(false)}
-        onVehicleSaved={(setup) => {
-          setHeight(setup.height);
-          setWidth(setup.width);
-          setLength(setup.length);
-          setWeight(setup.weight);
-          setShowCatalogModal(false);
-        }}
-      />
     </Modal>
+
+    <VehicleCatalogModal
+      visible={visible && showCatalogModal}
+      onClose={() => setShowCatalogModal(false)}
+      onVehicleSaved={(setup) => {
+        setHeight(setup.height);
+        setWidth(setup.width);
+        setLength(setup.length);
+        setWeight(setup.weight);
+        setShowCatalogModal(false);
+      }}
+    />
+    </>
   );
 };
 

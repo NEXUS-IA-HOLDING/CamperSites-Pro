@@ -29,7 +29,13 @@ export const OfflineVaultManager: React.FC = () => {
   const [downloadAllProgressText, setDownloadAllProgressText] = useState('');
 
   useEffect(() => {
-    refreshInstalledPacks();
+    let active = true;
+    offlineSpotVault.ensureInitialized().then(() => {
+      if (active) refreshInstalledPacks();
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const refreshInstalledPacks = () => {

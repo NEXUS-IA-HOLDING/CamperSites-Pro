@@ -9,6 +9,7 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { adminService } from './AdminService';
+import { subscriptionService } from './SubscriptionService';
 import { Logger } from '../utils/logger';
 
 export interface CamperSponsoredAd {
@@ -85,11 +86,9 @@ class AdMobService {
    */
   public async shouldShowAds(): Promise<boolean> {
     try {
-      const plan = await AsyncStorage.getItem('@camper_user_plan');
-      const onboarded = await AsyncStorage.getItem('@camper_onboarding_completed');
-      
-      // Usuarios PRO o Premium nunca ven anuncios
-      if (plan === 'pro' || plan === 'premium' || plan === 'pro_monthly' || plan === 'pro_annual' || plan === 'lifetime_vip') {
+      // Fail-closed: solo usuarios Pro verificados por servidor dejan de ver anuncios
+      const isVerifiedPro = await subscriptionService.isProUser();
+      if (isVerifiedPro) {
         return false;
       }
       return this.adEnabled;

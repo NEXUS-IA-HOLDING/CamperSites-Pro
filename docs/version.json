@@ -1,11 +1,11 @@
 {
-  "version": "2.1.0",
-  "versionCode": 5,
-  "releaseDate": "2026-11-11",
-  "downloadUrl": "https://github.com/NEXUS-IA-HOLDING/CamperSites-Pro/releases/download/v2.1.0/app-release.apk",
+  "version": "2.2.0",
+  "versionCode": 6,
+  "releaseDate": "2026-12-28",
+  "downloadUrl": "https://github.com/NEXUS-IA-HOLDING/CamperSites-Pro/releases/download/v2.2.0/app-release.apk",
   "fallbackUrl": "https://camper.nexusaiholding.com/#descarga",
-  "sha256": "064f0b0e624fa276224511757ce561a20122dc47fb75a657b93895ebaf905165",
-  "sizeBytes": 45608639,
+  "sha256": "2ab0f8c858e205aaab9325bb6df3923fefe02c9e8880abf31cc3798038d3ad8d",
+  "sizeBytes": 45666915,
   "mandatory": false,
-  "releaseNotes": "v2.1.0: Resolución integral de UX y GPS. Alternativas de ruta con gálibo e indicación de tiempo (+X min), catálogo de vehículos ampliado a más de 100 modelos y 49 marcas europeas, integración de Autodoc y Amazon, 14 rutas panorámicas 3D multidía, rediseño oscuro en Explorar y persistencia total de configuración."
+  "releaseNotes": "v2.2.0: Plan Freemium real con pagos seguros vía PayPal (4,99 €/mes · 29,99 €/año) y verificación fail-closed, espejo oficial MITECO carburantes, mapa vectorial CARTO limpio por defecto, 3 rutas simultáneas Valhalla/OSRM, voz TTS y mejoras de estabilidad."
 }

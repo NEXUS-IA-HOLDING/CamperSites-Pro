@@ -100,6 +100,24 @@ interface CamperBookingModalProps {
   onBookingSuccess?: (booking: B2BReservationResult) => void;
 }
 
+const parseStrictISODate = (dateStr: string): Date | null => {
+  const trimmed = dateStr.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return date;
+};
+
 export const CamperBookingModal: React.FC<CamperBookingModalProps> = ({
   visible,
   areaId = 'area_sierra_madrid_01',
@@ -131,6 +149,12 @@ export const CamperBookingModal: React.FC<CamperBookingModalProps> = ({
   const [customerPhone, setCustomerPhone] = useState('');
   const [loading, setLoading] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<B2BReservationResult | null>(null);
+  const [confirmedEstimatedTotal, setConfirmedEstimatedTotal] = useState<number | null>(null);
+
+  useEffect(() => {
+    setActiveAreaId(areaId);
+    setActiveAreaName(areaName);
+  }, [areaId, areaName, visible]);
 
   useEffect(() => {
     if (visible) {
@@ -149,68 +173,6 @@ export const CamperBookingModal: React.FC<CamperBookingModalProps> = ({
       });
     }
   }, [visible]);
-
-  const numVehicleLength = parseFloat(vehicleLength) || 0;
-  const numVehicleHeight = parseFloat(vehicleHeight) || 0;
-  const dimensionValidation = validateVehicleDimensions(pitchType, numVehicleLength, numVehicleHeight);
-
-  const toggleAddon = (id: string) => {
-    setSelectedAddons((prev) =>
-      prev.includes(id) ? prev.filter((a) => a !== id) : [...prev, id]
-    );
-  };
-
-  const quote = b2bReservationService.calculateQuote(
-    checkInDate,
-    checkOutDate,
-    pitchType,
-    selectedAddons
-  );
-
-  const handleConfirmReservation = async () => {
-    if (!dimensionValidation.isValid) {
-      Alert.alert(
-        'Dimensiones incompatibles',
-        dimensionValidation.message || 'Tu vehículo supera las dimensiones permitidas para la parcela.'
-      );
-      return;
-    }
-
-    if (!licensePlate.trim()) {
-      Alert.alert('Matrícula requerida', 'Introduce la matrícula de tu vehículo para el reconocimiento de barrera.');
-      return;
-    }
-
-    if (!customerEmail.trim() || !customerEmail.includes('@')) {
-      Alert.alert('Correo Electrónico requerido', 'Introduce un correo válido para enviarte el voucher de reserva y el PIN de apertura.');
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const res = await b2bReservationService.createReservation({
-        areaId: activeAreaId,
-        areaName: activeAreaName,
-        checkInDate,
-        checkOutDate,
-        pitchType,
-        vehicleLengthMeters: numVehicleLength,
-        vehicleHeightMeters: numVehicleHeight,
-        licensePlate: licensePlate.trim().toUpperCase(),
-        addons: selectedAddons,
-        customerName: customerName.trim(),
-        customerEmail: customerEmail.trim().toLowerCase(),
-        customerPhone: customerPhone.trim(),
-      });
-
-      setConfirmedBooking(res);
-      onBookingSuccess?.(res);
-    } catch (error: any) {
-      Alert.alert('Error', error?.message || 'No se pudo procesar la reserva. Inténtalo de nuevo.');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const allAvailableCampsites = useMemo(() => {
     const list: PartnerCampsite[] = [...PARTNER_CAMPSITES];
@@ -232,6 +194,126 @@ export const CamperBookingModal: React.FC<CamperBookingModalProps> = ({
     }
     return list;
   }, []);
+
+  const selectedArea = useMemo(
+    () => allAvailableCampsites.find((c) => c.id === activeAreaId),
+    [allAvailableCampsites, activeAreaId]
+  );
+
+  const dateValidation = useMemo(() => {
+    const inDate = parseStrictISODate(checkInDate);
+    if (!inDate) {
+      return { isValid: false, message: 'Fecha de entrada inválida. Usa el formato YYYY-MM-DD.' };
+    }
+    const outDate = parseStrictISODate(checkOutDate);
+    if (!outDate) {
+      return { isValid: false, message: 'Fecha de salida inválida. Usa el formato YYYY-MM-DD.' };
+    }
+    const diffDays = Math.round((outDate.getTime() - inDate.getTime()) / (1000 * 3600 * 24));
+    if (diffDays <= 0) {
+      return { isValid: false, message: 'La fecha de salida debe ser posterior a la fecha de entrada.' };
+    }
+    return { isValid: true, message: '' };
+  }, [checkInDate, checkOutDate]);
+
+  const numVehicleLength = parseFloat(vehicleLength) || 0;
+  const numVehicleHeight = parseFloat(vehicleHeight) || 0;
+  const dimensionValidation = validateVehicleDimensions(pitchType, numVehicleLength, numVehicleHeight);
+
+  const toggleAddon = (id: string) => {
+    setSelectedAddons((prev) =>
+      prev.includes(id) ? prev.filter((a) => a !== id) : [...prev, id]
+    );
+  };
+
+  const baseQuote = b2bReservationService.calculateQuote(
+    checkInDate,
+    checkOutDate,
+    pitchType,
+    selectedAddons
+  );
+
+  const quote = useMemo(() => {
+    const areaPrice = selectedArea?.pricePerNight;
+    if (areaPrice && areaPrice > 0) {
+      const nightlyRate = areaPrice;
+      const baseTotal = Math.round(nightlyRate * baseQuote.nights * 100) / 100;
+      const subtotal = baseTotal + baseQuote.addonsTotal;
+      const platformFee = Math.round(subtotal * 0.1 * 100) / 100;
+      const taxesTotal = Math.round((subtotal + platformFee) * 0.21 * 100) / 100;
+      const totalAmount = Math.round((subtotal + platformFee + taxesTotal) * 100) / 100;
+      return {
+        ...baseQuote,
+        nightlyRate,
+        baseTotal,
+        platformFee,
+        taxesTotal,
+        totalAmount,
+      };
+    }
+    return baseQuote;
+  }, [baseQuote, selectedArea]);
+
+  const handleConfirmReservation = async () => {
+    if (!dimensionValidation.isValid) {
+      Alert.alert(
+        'Dimensiones incompatibles',
+        dimensionValidation.message || 'Tu vehículo supera las dimensiones permitidas para la parcela.'
+      );
+      return;
+    }
+
+    if (!dateValidation.isValid) {
+      Alert.alert('Fechas inválidas', dateValidation.message);
+      return;
+    }
+
+    if (!licensePlate.trim()) {
+      Alert.alert('Matrícula requerida', 'Introduce la matrícula de tu vehículo para la solicitud de acceso.');
+      return;
+    }
+
+    if (!customerEmail.trim() || !customerEmail.includes('@')) {
+      Alert.alert('Correo Electrónico requerido', 'Introduce un correo válido para recibir la copia de tu solicitud de pre-reserva.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await b2bReservationService.createReservation({
+        areaId: activeAreaId,
+        areaName: activeAreaName,
+        checkInDate: checkInDate.trim(),
+        checkOutDate: checkOutDate.trim(),
+        pitchType,
+        vehicleLengthMeters: numVehicleLength,
+        vehicleHeightMeters: numVehicleHeight,
+        licensePlate: licensePlate.trim().toUpperCase(),
+        addons: selectedAddons,
+        customerName: customerName.trim(),
+        customerEmail: customerEmail.trim().toLowerCase(),
+        customerPhone: customerPhone.trim(),
+      });
+
+      const finalBooking: B2BReservationResult = {
+        ...res,
+        status: 'pending_payment',
+        nightlyRate: quote.nightlyRate,
+        baseTotal: quote.baseTotal,
+        platformFee: quote.platformFee,
+        taxesTotal: quote.taxesTotal,
+        totalAmount: quote.totalAmount,
+      };
+
+      setConfirmedEstimatedTotal(quote.totalAmount);
+      setConfirmedBooking(finalBooking);
+      onBookingSuccess?.(finalBooking);
+    } catch (error: any) {
+      Alert.alert('Error', error?.message || 'No se pudo enviar la solicitud. Inténtalo de nuevo.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const filteredCampsites = allAvailableCampsites.filter((c) => {
     const q = areaSearchQuery.toLowerCase().trim();
@@ -274,33 +356,34 @@ export const CamperBookingModal: React.FC<CamperBookingModalProps> = ({
 
           <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
             {confirmedBooking ? (
-              /* VISTA DE CONFIRMACIÓN CON CÓDIGO QR Y PIN DE BARRERA */
+              /* VISTA DE RESUMEN DE PRE-RESERVA */
               <View style={styles.confirmationWrap}>
                 <View style={styles.successIconCircle}>
                   <Icon name="check-bold" size={38} color="#00E676" />
                 </View>
-                <Text style={styles.confTitle}>¡Reserva Confirmada y Garantizada!</Text>
+                <Text style={styles.confTitle}>Solicitud de Pre-Reserva Enviada</Text>
                 <Text style={styles.confSubtitle}>
-                  Acceso automático con lector de matrícula y PIN de barrera
+                  El operador del área confirmará la disponibilidad, el pago y el código de barrera directamente contigo (no se ha realizado ningún cargo en la app).
                 </Text>
 
                 <View style={styles.voucherCard}>
                   <View style={styles.voucherHeader}>
                     <Text style={styles.voucherIdText}>{confirmedBooking.bookingId}</Text>
-                    <Text style={styles.voucherStatusBadge}>CONFIRMADA</Text>
-                  </View>
-
-                  <View style={styles.qrPlaceholder}>
-                    <Icon name="qrcode-scan" size={100} color="#00E676" />
-                    <Text style={styles.qrCodeText}>{confirmedBooking.qrAccessCode}</Text>
+                    <Text style={styles.voucherStatusBadge}>PENDIENTE OPERADOR</Text>
                   </View>
 
                   <View style={styles.pinSection}>
-                    <Text style={styles.pinLabel}>PIN TECLADO BARRERA:</Text>
-                    <Text style={styles.pinCodeText}>{confirmedBooking.barrierPinCode}</Text>
+                    <Text style={styles.pinLabel}>ACCESO Y PAGO EN EL ÁREA</Text>
+                    <Text style={styles.pinInfoText}>
+                      El código de barrera y las instrucciones de pago se confirman directamente por el operador del área tras revisar tu solicitud.
+                    </Text>
                   </View>
 
                   <View style={styles.voucherDetailsGrid}>
+                    <View style={styles.voucherRow}>
+                      <Text style={styles.vLabel}>Área:</Text>
+                      <Text style={styles.vVal}>{confirmedBooking.areaName}</Text>
+                    </View>
                     <View style={styles.voucherRow}>
                       <Text style={styles.vLabel}>Matrícula:</Text>
                       <Text style={styles.vVal}>{confirmedBooking.licensePlate}</Text>
@@ -312,8 +395,10 @@ export const CamperBookingModal: React.FC<CamperBookingModalProps> = ({
                       </Text>
                     </View>
                     <View style={styles.voucherRow}>
-                      <Text style={styles.vLabel}>Total Pagado:</Text>
-                      <Text style={styles.vValHighlight}>{confirmedBooking.totalAmount.toFixed(2)} €</Text>
+                      <Text style={styles.vLabel}>Importe Estimado:</Text>
+                      <Text style={styles.vValHighlight}>
+                        {(confirmedEstimatedTotal ?? confirmedBooking.totalAmount).toFixed(2)} € (pago al operador)
+                      </Text>
                     </View>
                   </View>
                 </View>
@@ -322,9 +407,10 @@ export const CamperBookingModal: React.FC<CamperBookingModalProps> = ({
                   style={styles.doneBtn}
                   onPress={() => {
                     setConfirmedBooking(null);
+                    setConfirmedEstimatedTotal(null);
                     onClose();
                   }}>
-                  <Text style={styles.doneBtnText}>Cerrar y Ver en Mis Reservas</Text>
+                  <Text style={styles.doneBtnText}>Cerrar y Volver</Text>
                 </TouchableOpacity>
               </View>
             ) : (
@@ -559,7 +645,7 @@ export const CamperBookingModal: React.FC<CamperBookingModalProps> = ({
                   <Text style={styles.quoteTitle}>6. Desglose de Facturación B2B</Text>
                   <View style={styles.quoteRow}>
                     <Text style={styles.qLabel}>
-                      Estancia ({quote.nights} noches x {quote.nightlyRate} €):
+                      Estancia ({quote.nights} noches x {quote.nightlyRate.toFixed(2)} €):
                     </Text>
                     <Text style={styles.qVal}>{quote.baseTotal.toFixed(2)} €</Text>
                   </View>
@@ -576,18 +662,24 @@ export const CamperBookingModal: React.FC<CamperBookingModalProps> = ({
                     <Text style={styles.qVal}>{quote.taxesTotal.toFixed(2)} €</Text>
                   </View>
                   <View style={[styles.quoteRow, styles.quoteTotalRow]}>
-                    <Text style={styles.qTotalLabel}>Total a Pagar:</Text>
+                    <Text style={styles.qTotalLabel}>Total Estimado (pago en operador):</Text>
                     <Text style={styles.qTotalVal}>{quote.totalAmount.toFixed(2)} €</Text>
                   </View>
                 </View>
+
+                {!dateValidation.isValid && (
+                  <Text style={{ color: '#FCA5A5', fontSize: 12, marginBottom: 10, fontWeight: '600' }}>
+                    ⚠️ {dateValidation.message}
+                  </Text>
+                )}
 
                 {/* Botón de Confirmación */}
                 <TouchableOpacity
                   style={[
                     styles.bookActionBtn,
-                    (loading || !dimensionValidation.isValid) && styles.bookActionBtnDisabled,
+                    (loading || !dimensionValidation.isValid || !dateValidation.isValid) && styles.bookActionBtnDisabled,
                   ]}
-                  disabled={loading || !dimensionValidation.isValid}
+                  disabled={loading || !dimensionValidation.isValid || !dateValidation.isValid}
                   onPress={handleConfirmReservation}>
                   {loading ? (
                     <ActivityIndicator color="#000" />
@@ -595,11 +687,13 @@ export const CamperBookingModal: React.FC<CamperBookingModalProps> = ({
                     <Text
                       style={[
                         styles.bookActionBtnText,
-                        !dimensionValidation.isValid && styles.bookActionBtnTextDisabled,
+                        (!dimensionValidation.isValid || !dateValidation.isValid) && styles.bookActionBtnTextDisabled,
                       ]}>
-                      {dimensionValidation.isValid
-                        ? `Confirmar Reserva • ${quote.totalAmount.toFixed(2)} €`
-                        : 'Vehículo Excede Parcela • No Permitido'}
+                      {!dimensionValidation.isValid
+                        ? 'Vehículo Excede Parcela • No Permitido'
+                        : !dateValidation.isValid
+                        ? 'Revisa las Fechas (YYYY-MM-DD)'
+                        : `Enviar Solicitud de Pre-Reserva • ${quote.totalAmount.toFixed(2)} €`}
                     </Text>
                   )}
                 </TouchableOpacity>
@@ -607,18 +701,14 @@ export const CamperBookingModal: React.FC<CamperBookingModalProps> = ({
             )}
           </ScrollView>
 
-          {/* SUB-MODAL SELECTOR DE CAMPINGS / ÁREAS ASOCIADAS */}
-          <Modal
-            visible={showAreaPicker}
-            transparent
-            animationType="fade"
-            onRequestClose={() => setShowAreaPicker(false)}>
-            <View style={styles.pickerOverlay}>
+          {/* OVERLAY INLINE SELECTOR DE CAMPINGS / ÁREAS ASOCIADAS (Sin Modal anidado) */}
+          {showAreaPicker && (
+            <View style={[StyleSheet.absoluteFill, styles.pickerOverlay]}>
               <View style={styles.pickerContainer}>
                 <View style={styles.pickerHeader}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.pickerTitle}>🏕️ Elegir Camping / Área Camper</Text>
-                    <Text style={styles.pickerSubtitle}>Red de campings con acceso automatizado</Text>
+                    <Text style={styles.pickerSubtitle}>Red de campings con solicitud directa</Text>
                   </View>
                   <TouchableOpacity
                     style={styles.closePickerBtn}
@@ -649,7 +739,7 @@ export const CamperBookingModal: React.FC<CamperBookingModalProps> = ({
                 <ScrollView style={styles.pickerList} showsVerticalScrollIndicator={false}>
                   {filteredCampsites.length === 0 ? (
                     <View style={styles.pickerEmptyState}>
-                      <Icon name="tent-off" size={40} color="#64748B" />
+                      <Icon name="tent" size={40} color="#64748B" />
                       <Text style={styles.pickerEmptyText}>No se encontraron campings con ese criterio</Text>
                     </View>
                   ) : (
@@ -686,7 +776,7 @@ export const CamperBookingModal: React.FC<CamperBookingModalProps> = ({
                 </ScrollView>
               </View>
             </View>
-          </Modal>
+          )}
         </View>
       </View>
     </Modal>
@@ -980,13 +1070,13 @@ const styles = StyleSheet.create({
     color: '#94A3B8',
     fontSize: 10,
     fontWeight: '700',
+    marginBottom: 4,
   },
-  pinCodeText: {
-    color: '#FFD600',
-    fontSize: 20,
-    fontWeight: '900',
-    letterSpacing: 4,
-    marginTop: 2,
+  pinInfoText: {
+    color: '#CBD5E1',
+    fontSize: 12,
+    lineHeight: 17,
+    textAlign: 'center',
   },
   voucherDetailsGrid: {
     width: '100%',
@@ -1141,8 +1231,9 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
   pickerOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.85)',
+    zIndex: 50,
+    elevation: 50,
+    backgroundColor: 'rgba(0,0,0,0.88)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,

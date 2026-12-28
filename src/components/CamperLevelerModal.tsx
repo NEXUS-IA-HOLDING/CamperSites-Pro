@@ -19,6 +19,7 @@ import {
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AudioAlertService } from '../services/AudioAlertService';
+import { calculateLevelerWheelRamps } from '../utils/levelerMath';
 
 interface Props {
   visible: boolean;
@@ -37,19 +38,6 @@ export const CamperLevelerModal: React.FC<Props> = ({ visible, onClose }) => {
   useEffect(() => {
     if (visible) {
       loadCalibration();
-      // Pequeña simulación interactiva suave si no hay giroscopio nativo expuesto
-      const interval = setInterval(() => {
-        setPitch((p) => {
-          const delta = (Math.random() - 0.5) * 0.2;
-          return Math.max(-6, Math.min(6, p + delta));
-        });
-        setRoll((r) => {
-          const delta = (Math.random() - 0.5) * 0.2;
-          return Math.max(-6, Math.min(6, r + delta));
-        });
-      }, 350);
-
-      return () => clearInterval(interval);
     }
   }, [visible]);
 
@@ -100,42 +88,7 @@ export const CamperLevelerModal: React.FC<Props> = ({ visible, onClose }) => {
     ? '⚠️ Desnivel Ligero (Aceptable para dormir)'
     : '⛔ Muy Inclinada (Requiere Calzos)';
 
-  // Cálculo de elevación en centímetros para cada rueda (Batalla típica 3.4m, ancho 1.8m)
-  // 1 grado lateral ≈ 3.1 cm de elevación / 1 grado frontal ≈ 5.9 cm
-  const calcWheelRamps = () => {
-    // Si pitch > 0: morro subido -> levantar trasera
-    // Si pitch < 0: morro bajado -> levantar delantera
-    // Si roll > 0: inclinada a derecha -> levantar izquierda
-    // Si roll < 0: inclinada a izquierda -> levantar derecha
-    let frontLeft = 0;
-    let frontRight = 0;
-    let rearLeft = 0;
-    let rearRight = 0;
-
-    if (effectivePitch < -0.8) {
-      const cm = Math.round(Math.abs(effectivePitch) * 2.8);
-      frontLeft += cm;
-      frontRight += cm;
-    } else if (effectivePitch > 0.8) {
-      const cm = Math.round(effectivePitch * 2.8);
-      rearLeft += cm;
-      rearRight += cm;
-    }
-
-    if (effectiveRoll < -0.8) {
-      const cm = Math.round(Math.abs(effectiveRoll) * 2.2);
-      frontRight += cm;
-      rearRight += cm;
-    } else if (effectiveRoll > 0.8) {
-      const cm = Math.round(effectiveRoll * 2.2);
-      frontLeft += cm;
-      rearLeft += cm;
-    }
-
-    return { frontLeft, frontRight, rearLeft, rearRight };
-  };
-
-  const ramps = calcWheelRamps();
+  const ramps = calculateLevelerWheelRamps(effectivePitch, effectiveRoll);
 
   return (
     <Modal
@@ -152,8 +105,8 @@ export const CamperLevelerModal: React.FC<Props> = ({ visible, onClose }) => {
                 <Icon name="spirit-level" size={22} color={statusColor} />
               </View>
               <View>
-                <Text style={styles.headerTitle}>Nivelador de Cabina 3D</Text>
-                <Text style={styles.headerSubtitle}>Asistente de calzos para dormir plano</Text>
+                <Text style={styles.headerTitle}>Nivelador Visual de Cabina</Text>
+                <Text style={styles.headerSubtitle}>Modo Referencia / Calibración Manual (sin sensor hardware)</Text>
               </View>
             </View>
             <TouchableOpacity
@@ -227,13 +180,25 @@ export const CamperLevelerModal: React.FC<Props> = ({ visible, onClose }) => {
             </View>
           </View>
 
-          {/* Lectura Digital de Grados */}
+          {/* Lectura Digital de Grados (Ajuste de Referencia Manual) */}
           <View style={styles.metricsRow}>
             <View style={styles.metricCard}>
               <Text style={styles.metricTitle}>Lateral (Alabeo)</Text>
               <Text style={[styles.metricValue, { color: statusColor }]}>
                 {Math.abs(effectiveRoll).toFixed(1)}° {effectiveRoll > 0.3 ? 'Derecha' : effectiveRoll < -0.3 ? 'Izquierda' : 'Plano'}
               </Text>
+              <View style={styles.stepRow}>
+                <TouchableOpacity
+                  style={styles.stepBtn}
+                  onPress={() => setRoll((r) => Math.max(-6, Number((r - 0.5).toFixed(1))))}>
+                  <Icon name="minus" size={14} color="#F8FAFC" />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.stepBtn}
+                  onPress={() => setRoll((r) => Math.min(6, Number((r + 0.5).toFixed(1))))}>
+                  <Icon name="plus" size={14} color="#F8FAFC" />
+                </TouchableOpacity>
+              </View>
             </View>
 
             <View style={styles.metricCard}>
@@ -241,6 +206,18 @@ export const CamperLevelerModal: React.FC<Props> = ({ visible, onClose }) => {
               <Text style={[styles.metricValue, { color: statusColor }]}>
                 {Math.abs(effectivePitch).toFixed(1)}° {effectivePitch > 0.3 ? 'Morro Alto' : effectivePitch < -0.3 ? 'Morro Bajo' : 'Plano'}
               </Text>
+              <View style={styles.stepRow}>
+                <TouchableOpacity
+                  style={styles.stepBtn}
+                  onPress={() => setPitch((p) => Math.max(-6, Number((p - 0.5).toFixed(1))))}>
+                  <Icon name="minus" size={14} color="#F8FAFC" />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.stepBtn}
+                  onPress={() => setPitch((p) => Math.min(6, Number((p + 0.5).toFixed(1))))}>
+                  <Icon name="plus" size={14} color="#F8FAFC" />
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
 
@@ -431,6 +408,21 @@ const styles = StyleSheet.create({
   metricValue: {
     fontSize: 14,
     fontWeight: '900',
+  },
+  stepRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 8,
+  },
+  stepBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: '#334155',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   footerActionsRow: {
     flexDirection: 'row',

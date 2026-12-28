@@ -446,43 +446,41 @@ export async function forceAdminExpiration(): Promise<void> {
 // 10. INTEGRACIÓN CON SUPABASE (PRODUCCIÓN)
 // ============================================
 
-// En producción, validar códigos contra la base de datos
+// En producción, validar códigos contra la base de datos (fail-closed)
 export async function validateAdminCodeServerSide(code: string): Promise<{
   valid: boolean;
   error?: string;
   adminLevel?: string;
 }> {
   try {
+    const providedHash = hashAdminCode(code.trim());
+    if (!providedHash) {
+      return { valid: false, error: 'Configuración de seguridad administrativa no disponible' };
+    }
+
     const { data, error } = await supabase
       .from('admin_codes')
-      .select('code_hash, level, is_active, expires_at')
+      .select('level, is_active, expires_at')
+      .eq('code_hash', providedHash)
       .eq('is_active', true)
-      .single();
-    
+      .maybeSingle();
+
     if (error || !data) {
       return { valid: false, error: 'Código no válido' };
     }
-    
+
     // Verificar expiración
     if (data.expires_at && new Date(data.expires_at) < new Date()) {
       return { valid: false, error: 'Código expirado' };
     }
-    
-    // Comparar hash (esto debería hacerse en server-side con RPC)
-    const providedHash = hashAdminCode(code);
-    if (providedHash !== data.code_hash) {
-      return { valid: false, error: 'Código no válido' };
-    }
-    
+
     return {
       valid: true,
       adminLevel: data.level,
     };
-    
   } catch (error) {
-    Logger.error('AdminAuth', 'Server-side validation failed', error);
-    // Fallback a validación local en caso de error
-    return validateAdminCode(code);
+    Logger.error('AdminAuth', 'Server-side validation failed (fail-closed)', error);
+    return { valid: false, error: 'No se pudo verificar el código de administrador en el servidor' };
   }
 }
 

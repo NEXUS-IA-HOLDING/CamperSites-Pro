@@ -8,7 +8,7 @@
  * el aviso de nueva versión OTA.
  */
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   StyleSheet,
   View,
@@ -20,40 +20,70 @@ import {
   Linking,
   ScrollView,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import UpdateService, { ReleaseInfo, CURRENT_VERSION } from '../services/UpdateService';
+
+const DISMISSED_VERSION_KEY = '@camper_update_banner_dismissed_version';
 
 interface UpdateAvailableBannerProps {
   /** Permite mostrar el modal automáticamente al detectar una actualización obligatoria */
   autoOpenModalOnMandatory?: boolean;
+  /** Suprime el banner y auto-modal durante flujos críticos (ej. onboarding) */
+  suppressed?: boolean;
 }
 
 export const UpdateAvailableBanner: React.FC<UpdateAvailableBannerProps> = ({
   autoOpenModalOnMandatory = true,
+  suppressed = false,
 }) => {
+  const insets = useSafeAreaInsets();
   const [releaseInfo, setReleaseInfo] = useState<ReleaseInfo | null>(
     UpdateService.getLastReleaseInfo()
   );
   const [modalVisible, setModalVisible] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const dismissedVersionRef = useRef<string | null>(null);
+  const autoOpenedVersionRef = useRef<string | null>(null);
+
+  const syncDismissedState = useCallback(async (version: string) => {
+    try {
+      const savedDismissed =
+        dismissedVersionRef.current ?? (await AsyncStorage.getItem(DISMISSED_VERSION_KEY));
+      dismissedVersionRef.current = savedDismissed;
+      const isAlreadyDismissed = savedDismissed === version;
+      setBannerDismissed(isAlreadyDismissed);
+      return isAlreadyDismissed;
+    } catch {
+      return false;
+    }
+  }, []);
 
   const runUpdateCheck = useCallback(async () => {
     const info = await UpdateService.checkForUpdate();
     if (info && info.isNewer) {
       setReleaseInfo(info);
-      setBannerDismissed(false);
-      if (autoOpenModalOnMandatory && info.mandatory) {
+      const isDismissed = await syncDismissedState(info.version);
+      if (
+        !suppressed &&
+        !isDismissed &&
+        autoOpenModalOnMandatory &&
+        info.mandatory &&
+        autoOpenedVersionRef.current !== info.version
+      ) {
+        autoOpenedVersionRef.current = info.version;
         setModalVisible(true);
       }
     }
-  }, [autoOpenModalOnMandatory]);
+  }, [autoOpenModalOnMandatory, suppressed, syncDismissedState]);
 
   useEffect(() => {
     // Suscribirse a cambios emitidos por cualquier llamada a UpdateService.checkForUpdate()
     const unsubscribe = UpdateService.subscribe(info => {
       setReleaseInfo(info);
       if (info.isNewer) {
-        setBannerDismissed(false);
+        syncDismissedState(info.version);
       }
     });
 
@@ -74,9 +104,33 @@ export const UpdateAvailableBanner: React.FC<UpdateAvailableBannerProps> = ({
       unsubscribe();
       subscription.remove();
     };
-  }, [runUpdateCheck]);
+  }, [runUpdateCheck, syncDismissedState]);
 
-  if (!releaseInfo || !releaseInfo.isNewer) {
+  useEffect(() => {
+    if (
+      !suppressed &&
+      releaseInfo?.isNewer &&
+      releaseInfo.mandatory &&
+      autoOpenModalOnMandatory &&
+      !bannerDismissed &&
+      autoOpenedVersionRef.current !== releaseInfo.version
+    ) {
+      autoOpenedVersionRef.current = releaseInfo.version;
+      setModalVisible(true);
+    }
+  }, [suppressed, releaseInfo, autoOpenModalOnMandatory, bannerDismissed]);
+
+  const handleDismissBanner = async () => {
+    setBannerDismissed(true);
+    if (releaseInfo?.version) {
+      dismissedVersionRef.current = releaseInfo.version;
+      try {
+        await AsyncStorage.setItem(DISMISSED_VERSION_KEY, releaseInfo.version);
+      } catch {}
+    }
+  };
+
+  if (suppressed || !releaseInfo || !releaseInfo.isNewer) {
     return null;
   }
 
@@ -98,32 +152,44 @@ export const UpdateAvailableBanner: React.FC<UpdateAvailableBannerProps> = ({
 
   return (
     <>
-      {/* Banner Superior Flotante Imposible de Ignorar */}
+      {/* Banner Superior Flotante */}
       {!bannerDismissed && (
-        <View style={styles.bannerContainer} pointerEvents="box-none">
-          <TouchableOpacity
-            style={styles.bannerCard}
-            activeOpacity={0.9}
-            onPress={() => setModalVisible(true)}>
-            <View style={styles.bannerIconPulse}>
-              <Icon name="cloud-download" size={22} color="#0F172A" />
-            </View>
-            <View style={styles.bannerTextCol}>
-              <View style={styles.bannerTitleRow}>
-                <Text style={styles.bannerBadge}>NUEVA VERSIÓN v{releaseInfo.version}</Text>
-                {releaseInfo.mandatory && (
-                  <Text style={styles.mandatoryTag}>RECOMENDADA</Text>
-                )}
+        <View
+          style={[styles.bannerContainer, { top: Math.max(insets.top + 8, 16) }]}
+          pointerEvents="box-none">
+          <View style={styles.bannerCard}>
+            <TouchableOpacity
+              style={styles.bannerMainTap}
+              activeOpacity={0.9}
+              onPress={() => setModalVisible(true)}>
+              <View style={styles.bannerIconPulse}>
+                <Icon name="cloud-download" size={22} color="#0F172A" />
               </View>
-              <Text style={styles.bannerSubtitle} numberOfLines={1}>
-                Toca aquí para descargar e instalar las últimas mejoras 3D
-              </Text>
-            </View>
-            <View style={styles.bannerCtaPill}>
-              <Text style={styles.bannerCtaText}>ACTUALIZAR</Text>
-              <Icon name="chevron-right" size={16} color="#0F172A" />
-            </View>
-          </TouchableOpacity>
+              <View style={styles.bannerTextCol}>
+                <View style={styles.bannerTitleRow}>
+                  <Text style={styles.bannerBadge}>NUEVA VERSIÓN v{releaseInfo.version}</Text>
+                  {releaseInfo.mandatory && (
+                    <Text style={styles.mandatoryTag}>RECOMENDADA</Text>
+                  )}
+                </View>
+                <Text style={styles.bannerSubtitle} numberOfLines={1}>
+                  Toca aquí para ver las mejoras de esta actualización
+                </Text>
+              </View>
+              <View style={styles.bannerCtaPill}>
+                <Text style={styles.bannerCtaText}>VER</Text>
+                <Icon name="chevron-right" size={16} color="#0F172A" />
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.bannerDismissBtn}
+              onPress={handleDismissBanner}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityLabel="Descartar aviso de actualización">
+              <Icon name="close" size={16} color="#94A3B8" />
+            </TouchableOpacity>
+          </View>
         </View>
       )}
 
@@ -230,7 +296,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(15, 23, 42, 0.96)',
     borderRadius: 16,
     paddingVertical: 10,
-    paddingHorizontal: 12,
+    paddingLeft: 12,
+    paddingRight: 8,
     borderWidth: 1.5,
     borderColor: '#10B981',
     shadowColor: '#10B981',
@@ -238,6 +305,20 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.35,
     shadowRadius: 10,
     elevation: 16,
+  },
+  bannerMainTap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  bannerDismissBtn: {
+    marginLeft: 6,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   bannerIconPulse: {
     width: 38,

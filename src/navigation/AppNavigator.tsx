@@ -11,9 +11,11 @@ import React, { useState, useEffect } from 'react';
 import { StyleSheet, Platform, ActivityIndicator, View, Text, Image } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
+import { subscriptionService } from '../services/SubscriptionService';
 
 import AuthScreen from '../screens/AuthScreen';
 import PlanSelectionScreen from '../screens/PlanSelectionScreen';
@@ -37,6 +39,8 @@ const TAB_ICONS: Record<string, { focused: string; unfocused: string; label: str
 };
 
 function MainTabs() {
+  const insets = useSafeAreaInsets();
+
   return (
     <Tab.Navigator
       id="main-tabs"
@@ -58,7 +62,10 @@ function MainTabs() {
         },
         tabBarActiveTintColor: '#38BDF8',
         tabBarInactiveTintColor: '#64748B',
-        tabBarStyle: styles.tabBar,
+        tabBarStyle: [
+          styles.tabBar,
+          { bottom: Math.max(insets.bottom, 12) },
+        ],
         tabBarLabelStyle: styles.tabBarLabel,
         tabBarItemStyle: styles.tabBarItem,
         tabBarHideOnKeyboard: true,
@@ -91,10 +98,17 @@ function MainTabs() {
 
 type OnboardingStep = 'auth' | 'plan' | 'vehicle' | 'complete';
 
-export default function AppNavigator() {
+interface AppNavigatorProps {
+  onOnboardingStateChange?: (isOnboarding: boolean) => void;
+}
+
+export default function AppNavigator({ onOnboardingStateChange }: AppNavigatorProps = {}) {
   const [isReady, setIsReady] = useState(false);
   const [currentStep, setCurrentStep] = useState<OnboardingStep>('auth');
-  const [hasVehicleProfile, setHasVehicleProfile] = useState(false);
+
+  useEffect(() => {
+    onOnboardingStateChange?.(!isReady || currentStep !== 'complete');
+  }, [isReady, currentStep, onOnboardingStateChange]);
 
   useEffect(() => {
     checkOnboardingState();
@@ -102,7 +116,7 @@ export default function AppNavigator() {
 
   const checkOnboardingState = async () => {
     try {
-      // 1. Verificación offline-first: Si ya se inició sesión, completó onboarding o existe perfil/vehículo, ir directo a la app principal
+      // 1. Verificación offline-first: Si ya completó onboarding o existe perfil/vehículo, ir directo a la app principal
       const [
         sessionActive,
         onboarded,
@@ -122,7 +136,6 @@ export default function AppNavigator() {
       ]);
 
       if (
-        sessionActive === 'true' ||
         onboarded === 'true' ||
         profileCompleted === 'true' ||
         vehicleConfig ||
@@ -132,6 +145,13 @@ export default function AppNavigator() {
       ) {
         await AsyncStorage.setItem('@camper_onboarding_completed', 'true');
         setCurrentStep('complete');
+        setIsReady(true);
+        return;
+      }
+
+      if (sessionActive === 'true') {
+        const localPlan = await AsyncStorage.getItem('@camper_user_plan');
+        setCurrentStep(localPlan ? 'vehicle' : 'plan');
         setIsReady(true);
         return;
       }
@@ -190,8 +210,9 @@ export default function AppNavigator() {
     }
   };
 
-  const handlePlanComplete = async () => {
-    await AsyncStorage.setItem('@camper_user_plan', 'pro');
+  const handlePlanComplete = async (selectedPlan: 'free' | 'premium' = 'free') => {
+    const isVerifiedPro = selectedPlan === 'premium' ? await subscriptionService.isProUser() : false;
+    await AsyncStorage.setItem('@camper_user_plan', isVerifiedPro ? 'premium' : 'free');
     const vehicleConfig = await AsyncStorage.getItem('@camper_vehicle_config');
     if (vehicleConfig) {
       await AsyncStorage.setItem('@camper_onboarding_completed', 'true');
@@ -315,7 +336,7 @@ const styles = StyleSheet.create({
   },
   tabBar: {
     position: 'absolute',
-    bottom: Platform.OS === 'ios' ? 24 : 16,
+    bottom: 12,
     left: 12,
     right: 12,
     backgroundColor: 'rgba(15, 23, 42, 0.94)',
@@ -325,7 +346,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1.5,
     height: Platform.OS === 'ios' ? 70 : 66,
     paddingTop: 8,
-    paddingBottom: Platform.OS === 'ios' ? 12 : 8,
+    paddingBottom: Platform.OS === 'ios' ? 10 : 8,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.4,

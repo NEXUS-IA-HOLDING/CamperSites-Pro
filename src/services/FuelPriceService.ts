@@ -10,7 +10,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import haversine from 'haversine-distance';
 
-const FUEL_API_URL = 'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/';
+const FUEL_API_URLS = [
+  'https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/',
+  'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/',
+];
 const CACHE_KEY = '@campersites_fuel_prices_cache';
 const CACHE_TIMESTAMP_KEY = '@campersites_fuel_prices_timestamp';
 const CACHE_TTL_MS = 3 * 60 * 60 * 1000; // 3 Horas de caché (precios se actualizan a diario)
@@ -131,47 +134,60 @@ export class FuelPriceService {
       return this.cachedStations;
     }
 
+    let staleCachedStations: any[] = this.cachedStations;
     try {
       const stored = await AsyncStorage.getItem(CACHE_KEY);
       const timestamp = await AsyncStorage.getItem(CACHE_TIMESTAMP_KEY);
 
-      if (stored && timestamp) {
-        const age = now - parseInt(timestamp, 10);
-        if (age < CACHE_TTL_MS) {
-          this.cachedStations = JSON.parse(stored);
-          this.lastFetchTime = parseInt(timestamp, 10);
-          return this.cachedStations;
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          staleCachedStations = parsed;
+          if (timestamp) {
+            const age = now - parseInt(timestamp, 10);
+            if (age < CACHE_TTL_MS) {
+              this.cachedStations = parsed;
+              this.lastFetchTime = parseInt(timestamp, 10);
+              return this.cachedStations;
+            }
+          }
         }
       }
     } catch {}
 
-    // Descarga fresca de la API oficial MITECO
-    try {
+    // Descarga fresca de la API oficial MITECO (espejo principal + fallback histórico)
+    for (const url of FUEL_API_URLS) {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 9000);
+      try {
+        const res = await fetch(url, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (CamperSitesPro Mobile App)' },
+          signal: controller.signal,
+        });
 
-      const res = await fetch(FUEL_API_URL, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (CamperSitesPro Mobile App)' },
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data && Array.isArray(data['ListaEESSPrecio'])) {
-          this.cachedStations = data['ListaEESSPrecio'];
-          this.lastFetchTime = now;
-          AsyncStorage.setItem(CACHE_KEY, JSON.stringify(this.cachedStations)).catch(() => {});
-          AsyncStorage.setItem(CACHE_TIMESTAMP_KEY, String(now)).catch(() => {});
-          return this.cachedStations;
+        if (res.ok) {
+          const data = await res.json();
+          if (data && Array.isArray(data['ListaEESSPrecio'])) {
+            this.cachedStations = data['ListaEESSPrecio'];
+            this.lastFetchTime = now;
+            AsyncStorage.setItem(CACHE_KEY, JSON.stringify(this.cachedStations)).catch(() => {});
+            AsyncStorage.setItem(CACHE_TIMESTAMP_KEY, String(now)).catch(() => {});
+            return this.cachedStations;
+          }
         }
+      } catch {
+        // Reintentar con el siguiente endpoint oficial disponible
+      } finally {
+        clearTimeout(timeoutId);
       }
-    } catch (err) {
-      // Si falla la red, usar caché existente si había
-      if (this.cachedStations.length > 0) return this.cachedStations;
     }
 
-    return [];
+    // Si fallan todos los endpoints, usar última referencia persistida en AsyncStorage (modo offline)
+    if (staleCachedStations.length > 0) {
+      this.cachedStations = staleCachedStations;
+    }
+
+    return staleCachedStations;
   }
 }
 

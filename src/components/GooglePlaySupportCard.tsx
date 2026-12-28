@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { affiliatePartnerService } from '../services/AffiliatePartnerService';
+import { subscriptionService } from '../services/SubscriptionService';
 
 interface GooglePlaySupportCardProps {
   onOpenIati?: () => void;
@@ -27,31 +28,24 @@ interface GooglePlaySupportCardProps {
 export const GooglePlaySupportCard: React.FC<GooglePlaySupportCardProps> = ({
   onOpenIati,
 }) => {
-  const [copiedBizum, setCopiedBizum] = useState(false);
-
-  const GOAL_EUROS = 25;
-  const CURRENT_EUROS = 5; // Starting seed
-  const progressPercent = Math.min(100, Math.round((CURRENT_EUROS / GOAL_EUROS) * 100));
-
   const handleShareApp = async () => {
     try {
       await Share.share({
         title: 'CamperSites Pro — La App GPS Definitiva para Campers',
         message:
-          '🚐 ¡Hola! Te recomiendo CamperSites Pro: mapas 100% offline, avisador de radares DGT, sensor de viento para toldo y +517.000 spots en Europa.\n\nDescarga gratis directa en: https://nexus-ia-holding.github.io/CamperSites-Pro/',
+          '🚐 ¡Hola! Te recomiendo CamperSites Pro: mapas con modo offline local, avisador de radares DGT, sensor de viento para toldo y áreas verificadas en Europa.\n\nMás info en: https://camper.nexusaiholding.com/',
       });
     } catch {}
   };
 
-  const handleOpenCoffee = () => {
-    // Direct link to holding donation / support or PayPal
-    const supportUrl = 'https://nexus-ia-holding.github.io/CamperSites-Pro/#instalacion';
-    Linking.openURL(supportUrl).catch(() => {
+  const handleOpenCoffee = async () => {
+    const opened = await subscriptionService.openCoffeeCheckout();
+    if (!opened) {
       Alert.alert(
         '☕ Apoyo Comunitario',
-        'Puedes apoyar el proyecto compartiendo la app con amigos o contratando tu seguro camper con 5% de descuento en la app.'
+        'Puedes apoyar el proyecto invitando a un café en PayPal o compartiendo la app desde https://camper.nexusaiholding.com/.'
       );
-    });
+    }
   };
 
   const handleDirectIati = async () => {
@@ -81,21 +75,16 @@ export const GooglePlaySupportCard: React.FC<GooglePlaySupportCardProps> = ({
         </View>
       </View>
 
-      {/* Explicación */}
+      {/* Explicación transparente sin barra de progreso ficticia */}
       <Text style={styles.cardDesc}>
-        Esta app es de código libre e independiente. Google exige un pago único de 25 $ para publicar en la Play Store oficial. ¡Cualquier café o contratación con descuento nos ayuda a alcanzarlo!
+        Esta app es independiente y gratuita. Google exige una tasa única de registro de 25 $ para publicar en la Play Store oficial. Puedes apoyar el lanzamiento compartiendo la app o contratando tu seguro camper con descuento.
       </Text>
 
-      {/* Barra de Progreso */}
       <View style={styles.progressSection}>
         <View style={styles.progressLabels}>
           <Text style={styles.progressTextCurrent}>
-            Recaudado: <Text style={styles.boldText}>{CURRENT_EUROS} €</Text> de {GOAL_EUROS} €
+            Meta comunitaria: cubrir la tasa única de registro en Google Play (25 $)
           </Text>
-          <Text style={styles.progressPercent}>{progressPercent}%</Text>
-        </View>
-        <View style={styles.progressBarTrack}>
-          <View style={[styles.progressBarFill, { width: `${progressPercent}%` }]} />
         </View>
       </View>
 
@@ -129,7 +118,7 @@ export const GooglePlaySupportCard: React.FC<GooglePlaySupportCardProps> = ({
             activeOpacity={0.8}
             onPress={handleOpenCoffee}>
             <Icon name="coffee" size={17} color="#F59E0B" style={{ marginRight: 6 }} />
-            <Text style={styles.actionBtnSecondaryText}>Invitar a Café</Text>
+            <Text style={styles.actionBtnSecondaryText}>Invitar a Café (5 €)</Text>
           </TouchableOpacity>
         </View>
       </View>

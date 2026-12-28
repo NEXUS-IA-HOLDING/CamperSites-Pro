@@ -77,10 +77,15 @@ export const LocationReviewsModal: React.FC<LocationReviewsModalProps> = ({
 
   const loadReviews = async () => {
     setLoading(true);
-    const data = await ReviewService.fetchLocationReviews(locationId);
-    setReviews(data);
-    setStats(ReviewService.calculateReviewStats(data));
-    setLoading(false);
+    try {
+      const data = await ReviewService.fetchLocationReviews(locationId);
+      setReviews(data);
+      setStats(ReviewService.calculateReviewStats(data));
+    } catch {
+      setReviews([]);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const toggleService = (serviceKey: string) => {
@@ -153,7 +158,7 @@ export const LocationReviewsModal: React.FC<LocationReviewsModalProps> = ({
               <Text style={styles.subtitle}>Opiniones de la Comunidad</Text>
             </View>
             <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
-              <Icon name="close" size={22} color="#475569" />
+              <Icon name="close" size={22} color="#94A3B8" />
             </TouchableOpacity>
           </View>
 
@@ -169,15 +174,49 @@ export const LocationReviewsModal: React.FC<LocationReviewsModalProps> = ({
 
             <View style={styles.badgesSummary}>
               <View style={styles.badgeItem}>
-                <Icon name="shield-check" size={16} color="#10B981" />
+                <Icon
+                  name={
+                    stats.totalReviews === 0
+                      ? 'shield-outline'
+                      : stats.unsafeCount > 0 && stats.unsafeCount >= stats.safeCount
+                      ? 'shield-alert'
+                      : stats.unsafeCount > 0 || stats.cautionCount > stats.safeCount
+                      ? 'shield-alert-outline'
+                      : 'shield-check'
+                  }
+                  size={16}
+                  color={
+                    stats.totalReviews === 0
+                      ? '#94A3B8'
+                      : stats.unsafeCount > 0 && stats.unsafeCount >= stats.safeCount
+                      ? '#EF4444'
+                      : stats.unsafeCount > 0 || stats.cautionCount > stats.safeCount
+                      ? '#F59E0B'
+                      : '#10B981'
+                  }
+                />
                 <Text style={styles.badgeText}>
-                  {stats.safeCount >= stats.cautionCount ? 'Seguro para pernoctar' : 'Precaución'}
+                  {stats.totalReviews === 0
+                    ? 'Sin valoraciones aún'
+                    : stats.unsafeCount > 0 && stats.unsafeCount >= stats.safeCount
+                    ? 'Zona insegura'
+                    : stats.unsafeCount > 0 || stats.cautionCount > stats.safeCount
+                    ? 'Precaución'
+                    : 'Seguro para pernoctar'}
                 </Text>
               </View>
               <View style={styles.badgeItem}>
-                <Icon name="volume-medium" size={16} color="#0EA5E9" />
+                <Icon
+                  name="volume-medium"
+                  size={16}
+                  color={stats.totalReviews === 0 ? '#94A3B8' : '#38BDF8'}
+                />
                 <Text style={styles.badgeText}>
-                  {stats.quietCount >= stats.noisyCount ? 'Zona silenciosa' : 'Ruidos moderados'}
+                  {stats.totalReviews === 0
+                    ? 'Sin datos de ruido'
+                    : stats.quietCount >= stats.noisyCount
+                    ? 'Zona silenciosa'
+                    : 'Ruidos moderados'}
                 </Text>
               </View>
             </View>
@@ -256,7 +295,7 @@ export const LocationReviewsModal: React.FC<LocationReviewsModalProps> = ({
                         key={srv.key}
                         style={[styles.chip, isSelected && styles.chipActive]}
                         onPress={() => toggleService(srv.key)}>
-                        <Icon name={srv.icon} size={14} color={isSelected ? '#FFFFFF' : '#475569'} />
+                        <Icon name={srv.icon} size={14} color={isSelected ? '#FFFFFF' : '#94A3B8'} />
                         <Text style={[styles.chipText, isSelected && styles.chipTextActive]}>
                           {srv.label}
                         </Text>
@@ -306,7 +345,7 @@ export const LocationReviewsModal: React.FC<LocationReviewsModalProps> = ({
                     <View style={styles.reviewAuthorBox}>
                       <Text style={styles.reviewerName}>{rev.userName}</Text>
                       <View style={styles.vehiclePill}>
-                        <Icon name="caravan" size={12} color="#0284C7" />
+                        <Icon name="caravan" size={12} color="#38BDF8" />
                         <Text style={styles.vehiclePillText}>{rev.vehicleTypeUsed}</Text>
                       </View>
                     </View>
@@ -361,13 +400,15 @@ export const LocationReviewsModal: React.FC<LocationReviewsModalProps> = ({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.75)',
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
     justifyContent: 'flex-end',
   },
   modalContainer: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#0F172A',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
+    borderTopWidth: 1,
+    borderColor: '#1E293B',
     paddingTop: 18,
     paddingHorizontal: 20,
     paddingBottom: Platform.OS === 'ios' ? 36 : 24,
@@ -379,7 +420,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: '#1E293B',
   },
   headerTitleBox: {
     flex: 1,
@@ -388,11 +429,11 @@ const styles = StyleSheet.create({
   locationTitle: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#0F172A',
+    color: '#F8FAFC',
   },
   subtitle: {
     fontSize: 12,
-    color: '#64748B',
+    color: '#94A3B8',
     fontWeight: '600',
     marginTop: 2,
   },
@@ -400,30 +441,30 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#1E293B',
     alignItems: 'center',
     justifyContent: 'center',
   },
   summaryCard: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#1E293B',
     borderRadius: 16,
     padding: 14,
     marginVertical: 14,
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#334155',
   },
   avgBox: {
     alignItems: 'center',
     paddingRight: 16,
     borderRightWidth: 1,
-    borderRightColor: '#E2E8F0',
+    borderRightColor: '#334155',
   },
   avgNumber: {
     fontSize: 28,
     fontWeight: '900',
-    color: '#0F172A',
+    color: '#F8FAFC',
   },
   starsRow: {
     flexDirection: 'row',
@@ -431,7 +472,7 @@ const styles = StyleSheet.create({
   },
   reviewCountText: {
     fontSize: 11,
-    color: '#64748B',
+    color: '#94A3B8',
     fontWeight: '600',
   },
   badgesSummary: {
@@ -447,7 +488,7 @@ const styles = StyleSheet.create({
   badgeText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#334155',
+    color: '#E2E8F0',
   },
   addReviewToggle: {
     backgroundColor: theme.colors.primary.main,
@@ -469,17 +510,17 @@ const styles = StyleSheet.create({
     maxHeight: 460,
   },
   formContainer: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#1E293B',
     borderRadius: 16,
     padding: 16,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#334155',
   },
   formSectionTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#F8FAFC',
     marginBottom: 6,
   },
   interactiveStars: {
@@ -489,7 +530,7 @@ const styles = StyleSheet.create({
   fieldLabel: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#475569',
+    color: '#CBD5E1',
     marginTop: 8,
     marginBottom: 6,
   },
@@ -499,16 +540,16 @@ const styles = StyleSheet.create({
   },
   radioOption: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#0F172A',
     borderWidth: 1.5,
-    borderColor: '#CBD5E1',
+    borderColor: '#334155',
     borderRadius: 10,
     paddingVertical: 8,
     alignItems: 'center',
   },
   radioText: {
     fontSize: 11,
-    color: '#475569',
+    color: '#94A3B8',
   },
   chipsRow: {
     flexDirection: 'row',
@@ -519,9 +560,9 @@ const styles = StyleSheet.create({
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#0F172A',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#334155',
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: 20,
@@ -533,25 +574,25 @@ const styles = StyleSheet.create({
   },
   chipText: {
     fontSize: 11,
-    color: '#475569',
+    color: '#CBD5E1',
     fontWeight: '600',
   },
   chipTextActive: {
     color: '#FFFFFF',
   },
   textArea: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#0F172A',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#334155',
     borderRadius: 12,
     padding: 12,
     fontSize: 13,
-    color: '#0F172A',
+    color: '#F8FAFC',
     textAlignVertical: 'top',
     minHeight: 80,
   },
   submitBtn: {
-    backgroundColor: '#16A34A',
+    backgroundColor: '#10B981',
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
@@ -572,7 +613,7 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#475569',
+    color: '#CBD5E1',
     marginTop: 10,
   },
   emptySubtitle: {
@@ -581,12 +622,12 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   reviewCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#1E293B',
     borderRadius: 14,
     padding: 14,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#334155',
   },
   reviewCardHeader: {
     flexDirection: 'row',
@@ -599,12 +640,12 @@ const styles = StyleSheet.create({
   reviewerName: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#F8FAFC',
   },
   vehiclePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F0F9FF',
+    backgroundColor: 'rgba(56, 189, 248, 0.15)',
     alignSelf: 'flex-start',
     paddingHorizontal: 6,
     paddingVertical: 2,
@@ -614,7 +655,7 @@ const styles = StyleSheet.create({
   },
   vehiclePillText: {
     fontSize: 10,
-    color: '#0284C7',
+    color: '#38BDF8',
     fontWeight: '600',
   },
   reviewDateBox: {
@@ -631,7 +672,7 @@ const styles = StyleSheet.create({
     marginVertical: 6,
   },
   miniBadge: {
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#0F172A',
     paddingVertical: 2,
     paddingHorizontal: 6,
     borderRadius: 6,
@@ -639,11 +680,11 @@ const styles = StyleSheet.create({
   miniBadgeText: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#475569',
+    color: '#CBD5E1',
   },
   reviewComment: {
     fontSize: 13,
-    color: '#334155',
+    color: '#CBD5E1',
     lineHeight: 18,
     marginTop: 4,
   },
@@ -653,13 +694,13 @@ const styles = StyleSheet.create({
     gap: 6,
     marginTop: 8,
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    borderTopColor: '#334155',
     paddingTop: 8,
   },
   verifiedTag: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F0FDF4',
+    backgroundColor: 'rgba(16, 185, 129, 0.15)',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
@@ -667,7 +708,7 @@ const styles = StyleSheet.create({
   },
   verifiedTagText: {
     fontSize: 10,
-    color: '#16A34A',
+    color: '#10B981',
     fontWeight: '600',
   },
 });

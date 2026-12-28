@@ -15,6 +15,7 @@ import {
   Alert,
   TextInput,
   Linking,
+  ActivityIndicator,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import {
@@ -23,6 +24,7 @@ import {
   TireData,
   MaintenanceItem,
 } from '../services/VehicleTelemetryService';
+import { vehicleCatalogService, UserVehicleSetup } from '../services/VehicleCatalogService';
 
 interface Props {
   visible: boolean;
@@ -41,6 +43,7 @@ export const VehicleTelemetryModal: React.FC<Props> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<TabType>('tires');
   const [telemetry, setTelemetry] = useState<VehicleTelemetryData | null>(null);
+  const [vehicleSetup, setVehicleSetup] = useState<UserVehicleSetup | null>(null);
   const [editingOdo, setEditingOdo] = useState<boolean>(false);
   const [odoInput, setOdoInput] = useState<string>('');
 
@@ -51,10 +54,17 @@ export const VehicleTelemetryModal: React.FC<Props> = ({
   }, [visible]);
 
   const loadData = async () => {
-    VehicleTelemetryService.simulateRoadConditions(currentSpeedKmH);
-    const data = await VehicleTelemetryService.getTelemetry();
-    setTelemetry(data);
-    setOdoInput(String(data.totalKm));
+    try {
+      const [data, setup] = await Promise.all([
+        VehicleTelemetryService.getTelemetry(),
+        vehicleCatalogService.loadUserVehicleSetup(),
+      ]);
+      setTelemetry(data);
+      setVehicleSetup(setup);
+      setOdoInput(String(data.totalKm));
+    } catch {
+      // Keep UI responsive
+    }
   };
 
   const handleRecordMaintenance = (type: 'oilAndFilter' | 'fuelFilter' | 'airFilter' | 'brakeFluid', name: string) => {
@@ -121,7 +131,33 @@ export const VehicleTelemetryModal: React.FC<Props> = ({
     }
   };
 
-  if (!telemetry) return null;
+  const getEstimatedFuelPriceEur = (fuelType?: string): number => {
+    switch (fuelType) {
+      case 'gasolina':
+        return 1.58;
+      case 'hibrido':
+        return 1.54;
+      case 'electrico':
+        return 0.25;
+      case 'diesel':
+      default:
+        return 1.48;
+    }
+  };
+
+  const getAutodocVehicleUrl = (): string => {
+    const brand = vehicleSetup?.brand || 'Fiat';
+    const model = vehicleSetup?.model || 'Ducato';
+    const keyword = encodeURIComponent(`${brand} ${model}`);
+    return `https://www.autodoc.es/repuestos?keyword=${keyword}&tag=campersitespro`;
+  };
+
+  const activeConsumption = vehicleSetup?.avgConsumptionL100km || telemetry?.avgConsumptionL100 || 9.0;
+  const activeTankCapacity = vehicleSetup?.tankCapacityL || 90;
+  const tankPercent = telemetry?.fuelTankPercent ?? 68;
+  const estimatedRangeKm = Math.round(((activeTankCapacity * (tankPercent / 100)) / activeConsumption) * 100);
+  const fuelPricePerUnit = getEstimatedFuelPriceEur(vehicleSetup?.fuelType || telemetry?.fuelType);
+  const estimatedCostPerKm = ((activeConsumption / 100) * fuelPricePerUnit).toFixed(2);
 
   const renderTirePod = (tire: TireData, label: string) => {
     const isOptimal = tire.status === 'optimal';
@@ -198,6 +234,18 @@ export const VehicleTelemetryModal: React.FC<Props> = ({
       transparent={true}
       onRequestClose={onClose}>
       <View style={styles.overlay}>
+        {!telemetry ? (
+          <View style={[styles.modalCard, { alignItems: 'center', paddingVertical: 32 }]}>
+            <View style={[styles.headerRow, { width: '100%' }]}>
+              <Text style={styles.headerTitle}>Registro de Vehículo & Mantenimiento</Text>
+              <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+                <Icon name="close" size={20} color="#94A3B8" />
+              </TouchableOpacity>
+            </View>
+            <ActivityIndicator size="large" color="#38BDF8" style={{ marginVertical: 24 }} />
+            <Text style={{ color: '#94A3B8', fontSize: 12 }}>Cargando datos de referencia...</Text>
+          </View>
+        ) : (
         <View style={styles.modalCard}>
           {/* Cabecera */}
           <View style={styles.headerRow}>
@@ -205,10 +253,10 @@ export const VehicleTelemetryModal: React.FC<Props> = ({
               <View style={styles.headerIconBadge}>
                 <Icon name="car-connected" size={20} color="#38BDF8" />
               </View>
-              <View>
-                <Text style={styles.headerTitle}>Telemetría & Android Auto</Text>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={styles.headerTitle}>Mantenimiento & Referencia</Text>
                 <Text style={styles.headerSubtitle}>
-                  {telemetry.totalKm.toLocaleString()} km • Diagnóstico en tiempo real
+                  {telemetry.totalKm.toLocaleString()} km • Modo Referencia / Registro Manual
                 </Text>
               </View>
             </View>
@@ -271,9 +319,9 @@ export const VehicleTelemetryModal: React.FC<Props> = ({
             {activeTab === 'tires' && (
               <View>
                 <View style={styles.tiresOverviewBanner}>
-                  <Icon name="shield-check" size={20} color="#10B981" style={{ marginRight: 8 }} />
+                  <Icon name="information-outline" size={20} color="#38BDF8" style={{ marginRight: 8 }} />
                   <Text style={styles.tiresOverviewText}>
-                    Presión óptima para viajar cargado (4.8 bar del / 5.2 bar tras). Evita reventones por sobrecalentamiento.
+                    Modo Referencia / Registro Manual (sin TPMS hardware vinculado). Presión objetivo guardada: {telemetry.tires.frontLeft.targetPressureBar.toFixed(1)} bar del / {telemetry.tires.rearLeft.targetPressureBar.toFixed(1)} bar tras.
                   </Text>
                 </View>
 
@@ -322,7 +370,7 @@ export const VehicleTelemetryModal: React.FC<Props> = ({
                     const url = 'https://www.amazon.es/s?k=tpms+solar+autocaravana+compresor+12v&tag=campersites-21';
                     Linking.openURL(url).catch(() => {});
                   }}>
-                  <Icon name="amazon" size={22} color="#FBBF24" style={{ marginRight: 10 }} />
+                  <Icon name="shopping" size={22} color="#FBBF24" style={{ marginRight: 10 }} />
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 13, fontWeight: '800', color: '#FBBF24' }}>
                       📦 Sensores TPMS y Compresor 12V en Amazon
@@ -339,16 +387,16 @@ export const VehicleTelemetryModal: React.FC<Props> = ({
             {/* PESTAÑA 2: MANTENIMIENTO PREDICTIVO & FILTROS */}
             {activeTab === 'maintenance' && (
               <View>
-                {/* Baterías (Motor y Auxiliar) */}
+                {/* Baterías (Referencia Manual sin OBD-II) */}
                 <View style={styles.batteriesCard}>
                   <View style={styles.batteryPod}>
                     <Icon name="car-battery" size={18} color="#38BDF8" style={{ marginRight: 6 }} />
                     <View>
-                      <Text style={styles.batteryLabel}>Batería Motor</Text>
+                      <Text style={styles.batteryLabel}>Batería Motor (Ref. Manual)</Text>
                       <Text style={styles.batteryVolts}>
                         {telemetry.batteryMotorVolts.toFixed(1)}V{' '}
-                        <Text style={{ fontSize: 10, color: telemetry.isAlternatorCharging ? '#10B981' : '#94A3B8' }}>
-                          {telemetry.isAlternatorCharging ? '(Cargando)' : '(Reposo)'}
+                        <Text style={{ fontSize: 10, color: '#94A3B8' }}>
+                          (Sin OBD-II)
                         </Text>
                       </Text>
                     </View>
@@ -359,9 +407,9 @@ export const VehicleTelemetryModal: React.FC<Props> = ({
                   <View style={styles.batteryPod}>
                     <Icon name="lightning-bolt" size={18} color="#10B981" style={{ marginRight: 6 }} />
                     <View>
-                      <Text style={styles.batteryLabel}>Batería Auxiliar Camper</Text>
+                      <Text style={styles.batteryLabel}>Batería Auxiliar (Ref. Manual)</Text>
                       <Text style={[styles.batteryVolts, { color: '#10B981' }]}>
-                        {telemetry.batteryAuxCamperVolts.toFixed(1)}V (100% Lista)
+                        {telemetry.batteryAuxCamperVolts.toFixed(1)}V (Referencia)
                       </Text>
                     </View>
                   </View>
@@ -387,13 +435,13 @@ export const VehicleTelemetryModal: React.FC<Props> = ({
                   }}
                   activeOpacity={0.85}
                   onPress={() => {
-                    const url = 'https://www.autodoc.es/repuestos/fiat/ducato?tag=campersitespro';
+                    const url = getAutodocVehicleUrl();
                     Linking.openURL(url).catch(() => {});
                   }}>
-                  <Icon name="wrench-check" size={24} color="#10B981" style={{ marginRight: 10 }} />
+                  <Icon name="wrench" size={24} color="#10B981" style={{ marginRight: 10 }} />
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 13, fontWeight: '800', color: '#10B981' }}>
-                      🛠️ Comprar Recambios Homologados en Autodoc
+                      🛠️ Recambios para {vehicleSetup?.brand || 'tu vehículo'} {vehicleSetup?.model || ''} en Autodoc
                     </Text>
                     <Text style={{ fontSize: 11, color: '#94A3B8', marginTop: 2 }}>
                       Filtros de aceite, combustible, pastillas y recambios oficiales
@@ -502,34 +550,36 @@ export const VehicleTelemetryModal: React.FC<Props> = ({
                   )}
                 </View>
 
-                {/* Grid de Métricas de Rendimiento */}
+                {/* Grid de Métricas de Rendimiento (Calculado según ficha del vehículo) */}
                 <View style={styles.perfGrid}>
                   <View style={styles.perfCard}>
                     <Icon name="gas-station" size={20} color="#10B981" style={{ marginBottom: 4 }} />
-                    <Text style={styles.perfLabel}>Consumo Medio</Text>
-                    <Text style={styles.perfValue}>{telemetry.avgConsumptionL100} L/100km</Text>
-                    <Text style={styles.perfSub}>Diésel eficiente</Text>
+                    <Text style={styles.perfLabel}>Consumo Teórico</Text>
+                    <Text style={styles.perfValue}>{activeConsumption.toFixed(1)} L/100km</Text>
+                    <Text style={styles.perfSub}>
+                      {vehicleSetup ? `${vehicleSetup.brand} ${vehicleSetup.model}` : 'Ficha vehículo'}
+                    </Text>
                   </View>
 
                   <View style={styles.perfCard}>
                     <Icon name="map-marker-distance" size={20} color="#38BDF8" style={{ marginBottom: 4 }} />
                     <Text style={styles.perfLabel}>Autonomía Est.</Text>
-                    <Text style={styles.perfValue}>~640 km</Text>
-                    <Text style={styles.perfSub}>{telemetry.fuelTankPercent}% depósito</Text>
+                    <Text style={styles.perfValue}>~{estimatedRangeKm} km</Text>
+                    <Text style={styles.perfSub}>Depósito {activeTankCapacity}L ({tankPercent}%)</Text>
                   </View>
 
                   <View style={styles.perfCard}>
                     <Icon name="cash-multiple" size={20} color="#F59E0B" style={{ marginBottom: 4 }} />
                     <Text style={styles.perfLabel}>Coste Estimado</Text>
-                    <Text style={styles.perfValue}>~0.13 €/km</Text>
-                    <Text style={styles.perfSub}>Ahorro en ruta</Text>
+                    <Text style={styles.perfValue}>~{estimatedCostPerKm} €/km</Text>
+                    <Text style={styles.perfSub}>Ref. {fuelPricePerUnit.toFixed(2)} €/L</Text>
                   </View>
 
                   <View style={styles.perfCard}>
                     <Icon name="car-speed-limiter" size={20} color="#A78BFA" style={{ marginBottom: 4 }} />
-                    <Text style={styles.perfLabel}>Velocidad Media</Text>
-                    <Text style={styles.perfValue}>{currentSpeedKmH > 0 ? Math.round(currentSpeedKmH) : 78} km/h</Text>
-                    <Text style={styles.perfSub}>Ruta habitual</Text>
+                    <Text style={styles.perfLabel}>Velocidad GPS</Text>
+                    <Text style={styles.perfValue}>{currentSpeedKmH > 0 ? Math.round(currentSpeedKmH) : 0} km/h</Text>
+                    <Text style={styles.perfSub}>{currentSpeedKmH > 0 ? 'En marcha' : 'Estacionado'}</Text>
                   </View>
                 </View>
               </View>
@@ -547,6 +597,7 @@ export const VehicleTelemetryModal: React.FC<Props> = ({
             </Text>
           </TouchableOpacity>
         </View>
+        )}
       </View>
     </Modal>
   );

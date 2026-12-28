@@ -18,6 +18,7 @@ import {
   TextInput,
   Image,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
@@ -34,6 +35,7 @@ interface VehicleProfileScreenProps {
 }
 
 export default function VehicleProfileScreen({ onComplete, onSkip }: VehicleProfileScreenProps) {
+  const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [currentStepIndex, setCurrentStepIndex] = useState(-1);
   const [currentStep, setCurrentStep] = useState<ConversationStep | null>(null);
@@ -58,12 +60,19 @@ export default function VehicleProfileScreen({ onComplete, onSkip }: VehicleProf
           height: setup.height?.toString() || '2.8',
           width: setup.width?.toString() || '2.2',
           length: setup.length?.toString() || '6.0',
-          weight: setup.weight?.toString() || '3500',
+          weight: setup.weight ? Math.round(setup.weight * 1000).toString() : '3500',
           axles: '2',
           fuelType: setup.fuelType || 'diesel',
           rangeKm: setup.tankCapacityL ? Math.round((setup.tankCapacityL / (setup.avgConsumptionL100km || 10)) * 100).toString() : '650',
           environmentalBadge: setup.environmentalBadge || 'C',
           name: `${setup.brand} ${setup.model}`,
+        },
+        dimensions: {
+          height: setup.height || 2.8,
+          width: setup.width || 2.2,
+          length: setup.length || 6.0,
+          weight: setup.weight || 3.5,
+          excludeTolls: false,
         },
         onboardingCompleted: true,
         profileCompleted: true,
@@ -96,37 +105,49 @@ export default function VehicleProfileScreen({ onComplete, onSkip }: VehicleProf
   const handleContinue = async () => {
     if (!currentStep) return;
 
+    let updatedData: Partial<VehicleProfileData> = { ...profileData };
+
     if (currentStep.type === 'number') {
-      const numValue = parseFloat(inputValue);
-      if (isNaN(numValue) || numValue <= 0) {
+      const normalized = inputValue.trim().replace(',', '.');
+      const numValue = parseFloat(normalized);
+      if (isNaN(numValue) || !Number.isFinite(numValue) || numValue <= 0) {
         Alert.alert('Valor inválido', 'Por favor ingresa un número válido mayor a 0');
         return;
       }
-      setProfileData(prev => ({ ...prev, [currentStep.field]: numValue }));
+      if (currentStep.validation && !currentStep.validation(numValue)) {
+        Alert.alert(
+          'Valor fuera de rango',
+          'Por favor verifica que la medida o dato introducido sea realista para tu vehículo.'
+        );
+        return;
+      }
+      updatedData = { ...profileData, [currentStep.field]: numValue };
+      setProfileData(updatedData);
     } else if (currentStep.type === 'text') {
       const sanitized = sanitizeInput(inputValue.trim(), 50);
       if (!sanitized) {
         Alert.alert('Campo requerido', 'Por favor ingresa una respuesta');
         return;
       }
-      setProfileData(prev => ({ ...prev, [currentStep.field]: sanitized }));
+      const secCheck = profileAssistantService.validateInput(sanitized);
+      if (!secCheck.valid) {
+        Alert.alert('Entrada no válida', secCheck.error || 'Por favor revisa tu respuesta');
+        return;
+      }
+      updatedData = { ...profileData, [currentStep.field]: sanitized };
+      setProfileData(updatedData);
     }
 
-    // Avanzar al siguiente paso
-    const nextStep = profileAssistantService.getNextStep(currentStepIndex, {
-      ...profileData,
-      [currentStep.field]: currentStep.type === 'boolean' 
-        ? !(profileData[currentStep.field] as boolean) 
-        : (currentStep.type === 'number' ? parseFloat(inputValue) : inputValue),
-    });
+    // Avanzar al siguiente paso sincronizando exactamente su índice real
+    const next = profileAssistantService.getNextStepWithIndex(currentStepIndex, updatedData);
 
-    if (nextStep) {
-      setCurrentStep(nextStep);
-      setCurrentStepIndex(prev => prev + 1);
+    if (next) {
+      setCurrentStep(next.step);
+      setCurrentStepIndex(next.index);
       setInputValue('');
     } else {
-      // Conversación completada
-      await saveProfile();
+      // Conversación completada: pasar updatedData directamente para evitar estado obsoleto
+      await saveProfile(updatedData);
     }
   };
 
@@ -137,39 +158,39 @@ export default function VehicleProfileScreen({ onComplete, onSkip }: VehicleProf
     const updatedData = { ...profileData, ...processedData };
     setProfileData(updatedData);
 
-    const nextStep = profileAssistantService.getNextStep(currentStepIndex, updatedData);
+    const next = profileAssistantService.getNextStepWithIndex(currentStepIndex, updatedData);
 
-    if (nextStep) {
-      setCurrentStep(nextStep);
-      setCurrentStepIndex(prev => prev + 1);
+    if (next) {
+      setCurrentStep(next.step);
+      setCurrentStepIndex(next.index);
     } else {
-      await saveProfile();
+      await saveProfile(updatedData);
     }
   };
 
-  const saveProfile = async () => {
+  const saveProfile = async (dataToSave: Partial<VehicleProfileData> = profileData) => {
     setIsSaving(true);
     try {
       // Datos por defecto para campos opcionales no completados
       const completeProfile: VehicleProfileData = {
-        vehicleType: profileData.vehicleType || 'camper',
-        profileMode: profileData.profileMode || (profileData.vehicleType === 'truck' ? 'truck' : profileData.vehicleType === 'delivery' ? 'delivery' : 'camper'),
-        height: profileData.height || 2.8,
-        width: profileData.width || 2.2,
-        length: profileData.length || 6.0,
-        weight: profileData.weight || 3500,
-        axles: profileData.axles || 2,
-        fuelType: profileData.fuelType || 'diesel',
-        rangeKm: profileData.rangeKm || 650,
-        tankCapacity: profileData.tankCapacity || 80,
-        avgConsumption: profileData.avgConsumption || 9.5,
-        environmentalBadge: profileData.environmentalBadge || 'C',
-        engineYear: profileData.engineYear || 2015,
-        engineCC: profileData.engineCC || 2000,
-        drivingStyle: profileData.drivingStyle || 'balanced',
-        avoidTolls: profileData.avoidTolls || false,
-        avoidHighways: profileData.avoidHighways || false,
-        maxSlopePreference: profileData.maxSlopePreference || 'medium',
+        vehicleType: dataToSave.vehicleType || 'camper',
+        profileMode: dataToSave.profileMode || (dataToSave.vehicleType === 'truck' ? 'truck' : dataToSave.vehicleType === 'delivery' ? 'delivery' : 'camper'),
+        height: dataToSave.height || 2.8,
+        width: dataToSave.width || 2.2,
+        length: dataToSave.length || 6.0,
+        weight: dataToSave.weight || 3500,
+        axles: dataToSave.axles || 2,
+        fuelType: dataToSave.fuelType || 'diesel',
+        rangeKm: dataToSave.rangeKm || 650,
+        tankCapacity: dataToSave.tankCapacity || 80,
+        avgConsumption: dataToSave.avgConsumption || 9.5,
+        environmentalBadge: dataToSave.environmentalBadge || 'C',
+        engineYear: dataToSave.engineYear || 2015,
+        engineCC: dataToSave.engineCC || 2000,
+        drivingStyle: dataToSave.drivingStyle || 'balanced',
+        avoidTolls: dataToSave.avoidTolls || false,
+        avoidHighways: dataToSave.avoidHighways || false,
+        maxSlopePreference: dataToSave.maxSlopePreference || 'medium',
       };
 
       const sanitizedData = profileAssistantService.sanitizeProfileData(completeProfile);
@@ -204,6 +225,13 @@ export default function VehicleProfileScreen({ onComplete, onSkip }: VehicleProf
 
         await VehiclePersistenceService.saveMasterState({
           vehicleConfig,
+          dimensions: {
+            height: sanitizedData.height || 2.8,
+            width: sanitizedData.width || 2.2,
+            length: sanitizedData.length || 6.0,
+            weight: Number((((sanitizedData.weight || 3500) > 50 ? (sanitizedData.weight || 3500) / 1000 : (sanitizedData.weight || 3.5))).toFixed(2)),
+            excludeTolls: Boolean(sanitizedData.avoidTolls),
+          },
           drivingPreferences,
           onboardingCompleted: true,
           profileCompleted: true,
@@ -278,16 +306,25 @@ export default function VehicleProfileScreen({ onComplete, onSkip }: VehicleProf
           style: 'default',
           onPress: async () => {
             try {
-              await AsyncStorage.setItem('@camper_vehicle_config', JSON.stringify({
-                type: 'camper',
-                height: '2.8',
-                width: '2.2',
-                length: '6.0',
-                weight: '3500',
-                name: 'Mi Autocaravana / Camper',
-              }));
-              await AsyncStorage.setItem('@camper_profile_completed', 'true');
-              await AsyncStorage.setItem('@camper_onboarding_completed', 'true');
+              await VehiclePersistenceService.saveMasterState({
+                vehicleConfig: {
+                  type: 'camper',
+                  height: '2.8',
+                  width: '2.2',
+                  length: '6.0',
+                  weight: '3500',
+                  name: 'Mi Autocaravana / Camper',
+                },
+                dimensions: {
+                  height: 2.8,
+                  width: 2.2,
+                  length: 6.0,
+                  weight: 3.5,
+                  excludeTolls: false,
+                },
+                onboardingCompleted: true,
+                profileCompleted: true,
+              });
             } catch (e) {
               Logger.warn('VehicleProfile', 'Error guardando config por defecto', e);
             }
@@ -385,7 +422,7 @@ export default function VehicleProfileScreen({ onComplete, onSkip }: VehicleProf
         resizeMode="contain"
       />
 
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 12, 24) }]}>
         <View style={styles.iconContainer}>
           <Image
             source={require('../assets/images/logo.png')}
@@ -442,7 +479,7 @@ export default function VehicleProfileScreen({ onComplete, onSkip }: VehicleProf
         )}
       </ScrollView>
 
-      <View style={styles.footer}>
+      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
         <TouchableOpacity
           style={styles.skipButton}
           onPress={skipProfile}

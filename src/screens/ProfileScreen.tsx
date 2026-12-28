@@ -3,7 +3,7 @@
  * CamperSites Pro - YRYS
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   StyleSheet,
   View,
@@ -18,6 +18,8 @@ import {
   Linking,
   Share,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
@@ -46,6 +48,10 @@ import { CamperTravelPlannerModal } from '../components/CamperTravelPlannerModal
 import { GooglePlaySupportCard } from '../components/GooglePlaySupportCard';
 import { AdminDashboardModal, AdminTab } from '../components/AdminDashboardModal';
 import { adminService, UserPlan, UserRole } from '../services/AdminService';
+import { subscriptionService } from '../services/SubscriptionService';
+import { AppConfig } from '../config/AppConfig';
+import { CURRENT_VERSION } from '../services/UpdateService';
+import { AudioAlertService } from '../services/AudioAlertService';
 import { VehicleCatalogModal } from '../components/VehicleCatalogModal';
 import { vehicleCatalogService, UserVehicleSetup } from '../services/VehicleCatalogService';
 import AuthScreen from './AuthScreen';
@@ -179,8 +185,9 @@ function TrustLevelCard({ trustProfile }: { trustProfile: UserTrustProfile }) {
 // MAIN PROFILE SCREEN
 // ============================================
 export default function ProfileScreen() {
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
-  const [soundEnabled, setSoundEnabled] = useState(true);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [userName, setUserName] = useState('');
   const [userEmail, setUserEmail] = useState('');
@@ -200,14 +207,9 @@ export default function ProfileScreen() {
     fuelType: 'diesel', rangeKm: '', tankCapacity: '', avgConsumption: '',
     environmentalBadge: 'C', name: '',
   });
-  const [showVehicleModal, setShowVehicleModal] = useState(false);
   const [showCatalogModal, setShowCatalogModal] = useState(false);
+  const [catalogInitialTab, setCatalogInitialTab] = useState<'catalogo' | 'autodoc' | 'amazon'>('catalogo');
   const [exactVehicleSetup, setExactVehicleSetup] = useState<UserVehicleSetup | null>(null);
-  const [tempVehicle, setTempVehicle] = useState<VehicleConfig>({
-    type: '', height: '', width: '', length: '', weight: '', axles: '2',
-    fuelType: 'diesel', rangeKm: '', tankCapacity: '', avgConsumption: '',
-    environmentalBadge: 'C', name: '',
-  });
 
   // Cursor del Vehículo en Ruta (Pilar 3)
   const [selectedCursor, setSelectedCursor] = useState<VehicleCursorType>('camper_arca');
@@ -252,11 +254,13 @@ export default function ProfileScreen() {
   }, [showRewardsModal]);
   const [showAffiliatesModal, setShowAffiliatesModal] = useState(false);
   const [showBookingModal, setShowBookingModal] = useState(false);
+  const [bookingAreaName, setBookingAreaName] = useState('Área Camper Sierra Norte (Madrid)');
   const [showTravelPlannerModal, setShowTravelPlannerModal] = useState(false);
   const [showAdminDashboard, setShowAdminDashboard] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('servers');
   const [isAdminAuthorized, setIsAdminAuthorized] = useState(false);
+  const [verifiedPro, setVerifiedPro] = useState(false);
 
   // Códigos de Invitación, Referidos y Privilegios Activos
   const [inviteCodeInput, setInviteCodeInput] = useState('');
@@ -270,24 +274,72 @@ export default function ProfileScreen() {
     activatedAt?: string;
   } | null>(null);
 
-  useEffect(() => {
-    checkAuth();
-    loadVehicleConfig();
-    loadDrivingPreferences();
-    loadVehicleCursor();
-    loadActivePrivilege();
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      checkAuth();
+      loadVehicleConfig();
+      loadDrivingPreferences();
+      loadVehicleCursor();
+      loadActivePrivilege();
+    }, [])
+  );
 
   const loadActivePrivilege = async () => {
     const priv = await adminService.getActiveUserPrivilege();
     if (priv) setActivePrivilege(priv);
+    const sub = await subscriptionService.getVerifiedSubscription();
+    setVerifiedPro(sub.isPro);
+  };
+
+  const isProEntitled = Boolean(activePrivilege) || verifiedPro;
+
+  const showProUpgradeAlert = (featureName?: string) => {
+    Alert.alert(
+      featureName ? `${featureName} · Plan Pro` : 'CamperSites Pro',
+      'Activa tu Plan Pro mediante pago seguro con PayPal:\n\n• Pro Mensual: 4,99 €/mes\n• Pro Anual: 29,99 €/año (ahorra 50%)\n\nIncluye: sin anuncios, mapas offline, planificador multi-día, rutas multi-destino y soporte prioritario.\n\nIndica el email de tu cuenta en la nota del pago.',
+      [
+        { text: 'Cerrar', style: 'cancel' },
+        {
+          text: 'Verificar pago',
+          onPress: async () => {
+            const sub = await subscriptionService.getVerifiedSubscription(true);
+            setVerifiedPro(sub.isPro);
+            if (sub.isPro) {
+              Alert.alert('Plan Pro activado', 'Tu suscripción está verificada y activa.');
+            } else {
+              Alert.alert(
+                'Activación pendiente',
+                `Aún no consta un pago verificado en tu cuenta. Si acabas de pagar, espera unos minutos o escribe a ${AppConfig.PAYMENTS.SUPPORT_EMAIL}.`
+              );
+            }
+          },
+        },
+        {
+          text: 'Pagar con PayPal',
+          onPress: async () => {
+            const opened = await subscriptionService.openProCheckout();
+            if (!opened) {
+              Alert.alert('No se pudo abrir PayPal', AppConfig.PAYMENTS.PAYPAL_PRO_URL);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleOpenPremiumTool = (tool: 'offline' | 'stats' | 'trips' | 'multidest', label: string) => {
+    if (tool !== 'stats' && !isProEntitled) {
+      showProUpgradeAlert(label);
+      return;
+    }
+    setActivePremiumTool(tool);
   };
 
   const handleRedeemInviteCode = async () => {
     if (!inviteCodeInput.trim()) {
       Alert.alert(
         'Introduce tu código',
-        'Escribe tu código de invitación familiar, de amigo o de compañero (ej. FAMILIA-VIP, AMIGOS-PRO, COMPIS-RUTA).'
+        'Escribe el código personal de invitación o referido que hayas recibido.'
       );
       return;
     }
@@ -307,16 +359,17 @@ export default function ProfileScreen() {
   };
 
   const handleShareFriendReferral = async () => {
-    const personalCode = activePrivilege?.codeUsed || 'AMIGOS-PRO';
+    const codeLine = activePrivilege?.codeUsed
+      ? `🎟️ Usa este código de invitación en tu Perfil: *${activePrivilege.codeUsed}*\n`
+      : '';
     const msg =
       `🚐✨ ¡Únete a *CamperSites Pro* conmigo! El navegador GPS 3D para Campers, Motos, 4x4 y Coches con +517.000 ubicaciones y radares.\n\n` +
-      `🎟️ Usa este código de invitación en tu Perfil: *${personalCode}*\n` +
-      `🎁 Te desbloquea acceso Pro Gratis, Mapas Offline 3D y CamperPoints de regalo.\n\n` +
+      codeLine +
       `📲 Descárgala aquí: https://nexus-ia-holding.github.io/CamperSites-Pro/`;
 
     try {
       await Share.share({
-        title: 'Invitación VIP CamperSites Pro',
+        title: 'Invitación CamperSites Pro',
         message: msg,
       });
     } catch {}
@@ -361,6 +414,7 @@ export default function ProfileScreen() {
         if (p.clearanceAlertDistance) setClearanceDistance(p.clearanceAlertDistance);
         if (p.audioMode) setAudioAlertMode(p.audioMode);
         if (p.tachographWarningsEnabled !== undefined) setTachographEnabled(p.tachographWarningsEnabled);
+        if (p.notificationsEnabled !== undefined) setNotificationsEnabled(p.notificationsEnabled);
       }
     } catch (e) {}
   };
@@ -371,6 +425,9 @@ export default function ProfileScreen() {
       const current = saved ? JSON.parse(saved) : {};
       const updated = { ...current, [key]: value };
       await AsyncStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(updated));
+      if (key === 'audioMode') {
+        AudioAlertService.setAudioMode(value);
+      }
     } catch (e) {}
   };
 
@@ -419,33 +476,9 @@ export default function ProfileScreen() {
     setShowCatalogModal(false);
   };
 
-  const saveVehicleConfig = async (config: VehicleConfig) => {
-    try {
-      await AsyncStorage.setItem(VEHICLE_STORAGE_KEY, JSON.stringify(config));
-      setVehicleConfig(config);
-      setShowVehicleModal(false);
-    } catch (e) {
-      Alert.alert('Error', 'No se pudo guardar');
-    }
-  };
-
-  const handleSelectVehicleType = (type: typeof VEHICLE_TYPES[0]) => {
-    if (type.key === 'custom') {
-      setTempVehicle({ ...tempVehicle, type: 'custom' });
-    } else {
-      setTempVehicle({
-        ...tempVehicle,
-        type: type.key,
-        height: type.maxHeight > 0 ? type.maxHeight.toString() : tempVehicle.height,
-        width: type.maxWidth > 0 ? type.maxWidth.toString() : tempVehicle.width,
-        length: type.maxLength > 0 ? type.maxLength.toString() : tempVehicle.length,
-        weight: type.key.includes('camion') ? '18000' : '3500',
-        axles: type.key === 'camion_trailer' ? '5' : type.key === 'camion_rigido' ? '3' : '2',
-        fuelType: tempVehicle.fuelType || 'diesel',
-        environmentalBadge: tempVehicle.environmentalBadge || 'C',
-        name: type.label,
-      });
-    }
+  const openVehicleModal = () => {
+    setCatalogInitialTab('catalogo');
+    setShowCatalogModal(true);
   };
 
   const handleLogout = async () => {
@@ -461,10 +494,6 @@ export default function ProfileScreen() {
         },
       },
     ]);
-  };
-
-  const openVehicleModal = () => {
-    setShowCatalogModal(true);
   };
 
   const getVehicleEmoji = () => {
@@ -490,7 +519,7 @@ export default function ProfileScreen() {
         resizeMode="contain"
       />
       {/* Header con Logo Oficial de la App */}
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 24) }]}>
         <View style={styles.headerRow}>
           <Image
             source={require('../assets/images/logo.png')}
@@ -504,7 +533,10 @@ export default function ProfileScreen() {
         </View>
       </View>
 
-      <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 108 }]}
+        showsVerticalScrollIndicator={false}>
 
         {/* User Card */}
         {isLoggedIn ? (
@@ -548,30 +580,32 @@ export default function ProfileScreen() {
         {/* Trust Level Card */}
         {trustProfile && <TrustLevelCard trustProfile={trustProfile} />}
 
-        {/* Tarjeta Ejecutiva de Acceso al Centro de Mando & Panel de Administración en Tiempo Real */}
-        <TouchableOpacity
-          style={styles.adminDashboardBanner}
-          onPress={() => {
-            setAdminInitialTab('servers');
-            setShowAdminDashboard(true);
-          }}
-          activeOpacity={0.85}>
-          <View style={styles.adminBannerIconBox}>
-            <Icon name="shield-crown" size={26} color="#F59E0B" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.adminBannerTitle}>PANEL DE ADMIN EN TIEMPO REAL</Text>
-              <View style={styles.adminLiveBadge}>
-                <Text style={styles.adminLiveText}>EN VIVO</Text>
-              </View>
+        {/* Tarjeta Ejecutiva de Acceso al Centro de Mando & Panel de Administración (solo administradores autorizados) */}
+        {isAdminAuthorized && (
+          <TouchableOpacity
+            style={styles.adminDashboardBanner}
+            onPress={() => {
+              setAdminInitialTab('servers');
+              setShowAdminDashboard(true);
+            }}
+            activeOpacity={0.85}>
+            <View style={styles.adminBannerIconBox}>
+              <Icon name="shield-crown" size={26} color="#F59E0B" />
             </View>
-            <Text style={styles.adminBannerSub}>
-              Servidores, alertas, generador de códigos VIP/familiares, analítica y equipo
-            </Text>
-          </View>
-          <Icon name="chevron-right" size={22} color="#38BDF8" />
-        </TouchableOpacity>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={styles.adminBannerTitle}>PANEL DE ADMIN EN TIEMPO REAL</Text>
+                <View style={styles.adminLiveBadge}>
+                  <Text style={styles.adminLiveText}>EN VIVO</Text>
+                </View>
+              </View>
+              <Text style={styles.adminBannerSub}>
+                Servidores, alertas, generador de códigos VIP/familiares, analítica y equipo
+              </Text>
+            </View>
+            <Icon name="chevron-right" size={22} color="#38BDF8" />
+          </TouchableOpacity>
+        )}
 
         {/* ============================================ */}
         {/* VEHÍCULO - SECCIÓN NUEVA */}
@@ -651,7 +685,10 @@ export default function ProfileScreen() {
             <TouchableOpacity
               style={styles.vehicleQuickBtn}
               activeOpacity={0.8}
-              onPress={() => setShowCatalogModal(true)}>
+              onPress={() => {
+                setCatalogInitialTab('catalogo');
+                setShowCatalogModal(true);
+              }}>
               <Icon name="book-open-page-variant" size={14} color="#38BDF8" style={{ marginRight: 4 }} />
               <Text style={styles.vehicleQuickBtnText}>Catálogo</Text>
             </TouchableOpacity>
@@ -659,7 +696,10 @@ export default function ProfileScreen() {
             <TouchableOpacity
               style={[styles.vehicleQuickBtn, { borderColor: 'rgba(16, 185, 129, 0.4)' }]}
               activeOpacity={0.8}
-              onPress={() => setShowCatalogModal(true)}>
+              onPress={() => {
+                setCatalogInitialTab('autodoc');
+                setShowCatalogModal(true);
+              }}>
               <Icon name="wrench" size={14} color="#10B981" style={{ marginRight: 4 }} />
               <Text style={[styles.vehicleQuickBtnText, { color: '#10B981' }]}>Autodoc</Text>
             </TouchableOpacity>
@@ -667,7 +707,10 @@ export default function ProfileScreen() {
             <TouchableOpacity
               style={[styles.vehicleQuickBtn, { borderColor: 'rgba(251, 191, 36, 0.4)' }]}
               activeOpacity={0.8}
-              onPress={() => setShowCatalogModal(true)}>
+              onPress={() => {
+                setCatalogInitialTab('amazon');
+                setShowCatalogModal(true);
+              }}>
               <Icon name="storefront-outline" size={14} color="#FBBF24" style={{ marginRight: 4 }} />
               <Text style={[styles.vehicleQuickBtnText, { color: '#FBBF24' }]}>Amazon</Text>
             </TouchableOpacity>
@@ -750,23 +793,25 @@ export default function ProfileScreen() {
               </View>
             </View>
 
-            <TouchableOpacity
-              style={{
-                backgroundColor: 'rgba(245, 158, 11, 0.2)',
-                borderWidth: 1,
-                borderColor: '#F59E0B',
-                paddingHorizontal: 10,
-                paddingVertical: 5,
-                borderRadius: 10,
-              }}
-              onPress={() => {
-                setAdminInitialTab('codes');
-                setShowAdminDashboard(true);
-              }}>
-              <Text style={{ color: '#F59E0B', fontSize: 10, fontWeight: '900' }}>
-                ⚙️ Crear Códigos
-              </Text>
-            </TouchableOpacity>
+            {isAdminAuthorized && (
+              <TouchableOpacity
+                style={{
+                  backgroundColor: 'rgba(245, 158, 11, 0.2)',
+                  borderWidth: 1,
+                  borderColor: '#F59E0B',
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 10,
+                }}
+                onPress={() => {
+                  setAdminInitialTab('codes');
+                  setShowAdminDashboard(true);
+                }}>
+                <Text style={{ color: '#F59E0B', fontSize: 10, fontWeight: '900' }}>
+                  ⚙️ Crear Códigos
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           {activePrivilege && (
@@ -836,7 +881,7 @@ export default function ProfileScreen() {
                 fontSize: 13,
                 fontWeight: '700',
               }}
-              placeholder="Ej. FAMILIA-VIP, AMIGOS-PRO, COMPIS-RUTA..."
+              placeholder="Introduce tu código de invitación..."
               placeholderTextColor="#64748B"
               autoCapitalize="characters"
               value={inviteCodeInput}
@@ -854,78 +899,55 @@ export default function ProfileScreen() {
               <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>CANJEAR</Text>
             </TouchableOpacity>
           </View>
-
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
-            {['FAMILIA-VIP', 'AMIGOS-PRO', 'COMPIS-RUTA', 'FUNDADOR-100'].map((quickCode) => (
-              <TouchableOpacity
-                key={quickCode}
-                style={{
-                  backgroundColor: '#0F172A',
-                  borderWidth: 1,
-                  borderColor: '#334155',
-                  paddingHorizontal: 9,
-                  paddingVertical: 4,
-                  borderRadius: 8,
-                }}
-                onPress={() => setInviteCodeInput(quickCode)}>
-                <Text style={{ color: '#38BDF8', fontSize: 10, fontWeight: '800' }}>
-                  {quickCode}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
         </View>
 
         {/* Premium */}
         <TouchableOpacity
           style={[
             styles.premiumCard,
-            activePrivilege && { borderColor: '#10B981', backgroundColor: 'rgba(16, 185, 129, 0.12)' },
+            isProEntitled && { borderColor: '#10B981', backgroundColor: 'rgba(16, 185, 129, 0.12)' },
           ]}
           onPress={() => {
             if (activePrivilege) {
               Alert.alert(
-                '👑 CamperSites Premium Activo',
-                `Tienes activo tu pase "${activePrivilege.label}" (Código: ${activePrivilege.codeUsed}).\n\nDisfrutas de todas las funciones sin anuncios, mapas offline 3D, rutas multi-destino y planificador de viajes.`
+                '👑 CamperSites Pro Activo',
+                `Tienes activo tu pase "${activePrivilege.label}" (Código: ${activePrivilege.codeUsed}).\n\nDisfrutas de todas las funciones sin anuncios, mapas offline, rutas multi-destino y planificador de viajes.`
+              );
+            } else if (verifiedPro) {
+              Alert.alert(
+                '👑 CamperSites Pro Activo',
+                'Tu suscripción Pro está verificada y activa. Disfrutas de todas las funciones sin anuncios.'
               );
             } else {
-              Alert.alert(
-                'CamperSites Premium',
-                'Acceso ilimitado por 9,99€/mes o gratis con tu código de Familiar, Amigo o Compañero.\n\n• Sin anuncios\n• Navegación offline 3D\n• Rutas multi-destino\n• Planificador de viajes',
-                [
-                  { text: 'Cerrar', style: 'cancel' },
-                  {
-                    text: '🎟️ Usar FAMILIA-VIP',
-                    onPress: () => setInviteCodeInput('FAMILIA-VIP'),
-                  },
-                ]
-              );
+              showProUpgradeAlert();
             }
           }}>
           <View style={styles.premiumContent}>
-            <Text style={styles.premiumEmoji}>{activePrivilege ? '💎' : '👑'}</Text>
+            <Text style={styles.premiumEmoji}>{isProEntitled ? '💎' : '👑'}</Text>
             <View style={styles.premiumInfo}>
               <Text style={styles.premiumTitle}>
-                {activePrivilege ? 'CamperSites VIP / Pro Activo' : 'CamperSites Premium'}
+                {isProEntitled ? 'CamperSites Pro Activo' : 'CamperSites Pro'}
               </Text>
               <Text style={styles.premiumSubtitle}>
                 {activePrivilege
                   ? `Activado con código ${activePrivilege.codeUsed} · Sin anuncios`
-                  : 'Sin anuncios + todas las funciones (o activa con código VIP)'}
+                  : verifiedPro
+                    ? 'Suscripción verificada · Sin anuncios'
+                    : 'Sin anuncios + herramientas Pro (PayPal seguro)'}
               </Text>
             </View>
           </View>
           <View
             style={[
               styles.premiumPrice,
-              activePrivilege && { backgroundColor: 'rgba(16, 185, 129, 0.25)' },
+              isProEntitled && { backgroundColor: 'rgba(16, 185, 129, 0.25)' },
             ]}>
             <Text
               style={[
                 styles.premiumPriceText,
-                activePrivilege && { color: '#10B981' },
+                isProEntitled && { color: '#10B981' },
               ]}>
-              {activePrivilege ? 'ACTIVO · 0€' : '9,99€/mes'}
+              {activePrivilege ? 'ACTIVO · 0€' : verifiedPro ? 'PRO ACTIVO' : 'desde 4,99€'}
             </Text>
           </View>
         </TouchableOpacity>
@@ -1036,11 +1058,11 @@ export default function ProfileScreen() {
           <Text style={styles.sectionTitle}>⭐ Herramientas Premium</Text>
           <View style={styles.sectionCard}>
             <SettingRow
-              icon="map-down"
+              icon="cloud-download"
               iconColor="#1976D2"
               title="Mapas Offline"
-              subtitle="Descarga regiones para navegar sin cobertura"
-              onPress={() => setActivePremiumTool('offline')}
+              subtitle={isProEntitled ? 'Descarga regiones para navegar sin cobertura' : 'Plan Pro · Descarga regiones offline'}
+              onPress={() => handleOpenPremiumTool('offline', 'Mapas Offline')}
             />
             <View style={styles.separator} />
             <SettingRow
@@ -1048,23 +1070,23 @@ export default function ProfileScreen() {
               iconColor="#FFB300"
               title="Estadísticas y Logros"
               subtitle="Tus viajes, kilómetros y medallas"
-              onPress={() => setActivePremiumTool('stats')}
+              onPress={() => handleOpenPremiumTool('stats', 'Estadísticas y Logros')}
             />
             <View style={styles.separator} />
             <SettingRow
               icon="calendar-clock"
               iconColor="#2E7D32"
               title="Planificador de Viajes"
-              subtitle="Itinerarios multi-día y exportación .ICS"
-              onPress={() => setActivePremiumTool('trips')}
+              subtitle={isProEntitled ? 'Itinerarios multi-día y exportación .ICS' : 'Plan Pro · Itinerarios multi-día y .ICS'}
+              onPress={() => handleOpenPremiumTool('trips', 'Planificador de Viajes')}
             />
             <View style={styles.separator} />
             <SettingRow
               icon="routes"
               iconColor="#E65100"
               title="Ruta Multi-Destino"
-              subtitle="Optimización de paradas (algoritmo TSP)"
-              onPress={() => setActivePremiumTool('multidest')}
+              subtitle={isProEntitled ? 'Optimización de paradas (algoritmo TSP)' : 'Plan Pro · Optimización de paradas TSP'}
+              onPress={() => handleOpenPremiumTool('multidest', 'Ruta Multi-Destino')}
             />
           </View>
         </View>
@@ -1137,15 +1159,15 @@ export default function ProfileScreen() {
                     setNotificationsEnabled(v);
                     updatePreference('notificationsEnabled', v);
                   }}
-                  trackColor={{ false: '#DDD', true: theme.colors.primary.light }}
-                  thumbColor={notificationsEnabled ? theme.colors.primary.main : '#f4f3f4'}
+                  trackColor={{ false: '#334155', true: theme.colors.primary.light }}
+                  thumbColor={notificationsEnabled ? theme.colors.primary.main : '#94A3B8'}
                 />
               }
             />
 
             {/* Distancia de Preaviso para Radares */}
             <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>
-              <Text style={{ fontSize: 13, fontWeight: '700', color: '#1A1A1A', marginBottom: 6 }}>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#F8FAFC', marginBottom: 6 }}>
                 ⚠️ Distancia de Preaviso - Radares:
               </Text>
               <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -1153,14 +1175,14 @@ export default function ProfileScreen() {
                   <TouchableOpacity
                     key={dist}
                     style={[
-                      { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1.5, borderColor: '#DDD', alignItems: 'center' },
-                      radarDistance === dist && { borderColor: theme.colors.primary.main, backgroundColor: theme.colors.primary.main + '15' },
+                      { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1.5, borderColor: '#334155', backgroundColor: '#0F172A', alignItems: 'center' },
+                      radarDistance === dist && { borderColor: '#38BDF8', backgroundColor: 'rgba(56, 189, 248, 0.16)' },
                     ]}
                     onPress={() => {
                       setRadarDistance(dist);
                       updatePreference('radarAlertDistance', dist);
                     }}>
-                    <Text style={[{ fontSize: 12, fontWeight: '600', color: '#666' }, radarDistance === dist && { color: theme.colors.primary.main, fontWeight: '800' }]}>
+                    <Text style={[{ fontSize: 12, fontWeight: '600', color: '#CBD5E1' }, radarDistance === dist && { color: '#38BDF8', fontWeight: '800' }]}>
                       {dist >= 1000 ? `${dist / 1000} km` : `${dist} m`}
                     </Text>
                   </TouchableOpacity>
@@ -1172,7 +1194,7 @@ export default function ProfileScreen() {
 
             {/* Distancia de Preaviso para Controles */}
             <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>
-              <Text style={{ fontSize: 13, fontWeight: '700', color: '#1A1A1A', marginBottom: 6 }}>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#F8FAFC', marginBottom: 6 }}>
                 🚔 Distancia de Preaviso - Controles Policiales:
               </Text>
               <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -1180,14 +1202,14 @@ export default function ProfileScreen() {
                   <TouchableOpacity
                     key={dist}
                     style={[
-                      { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1.5, borderColor: '#DDD', alignItems: 'center' },
-                      controlDistance === dist && { borderColor: '#FF6F00', backgroundColor: '#FFF3E0' },
+                      { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1.5, borderColor: '#334155', backgroundColor: '#0F172A', alignItems: 'center' },
+                      controlDistance === dist && { borderColor: '#FB923C', backgroundColor: 'rgba(255, 111, 0, 0.18)' },
                     ]}
                     onPress={() => {
                       setControlDistance(dist);
                       updatePreference('controlAlertDistance', dist);
                     }}>
-                    <Text style={[{ fontSize: 12, fontWeight: '600', color: '#666' }, controlDistance === dist && { color: '#FF6F00', fontWeight: '800' }]}>
+                    <Text style={[{ fontSize: 12, fontWeight: '600', color: '#CBD5E1' }, controlDistance === dist && { color: '#FB923C', fontWeight: '800' }]}>
                       {dist / 1000} km
                     </Text>
                   </TouchableOpacity>
@@ -1199,7 +1221,7 @@ export default function ProfileScreen() {
 
             {/* Distancia de Preaviso para Gálibos / Puentes Bajos */}
             <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>
-              <Text style={{ fontSize: 13, fontWeight: '700', color: '#1A1A1A', marginBottom: 6 }}>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#F8FAFC', marginBottom: 6 }}>
                 🌉 Distancia de Preaviso - Gálibo / Puentes Bajos:
               </Text>
               <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -1207,14 +1229,14 @@ export default function ProfileScreen() {
                   <TouchableOpacity
                     key={dist}
                     style={[
-                      { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1.5, borderColor: '#DDD', alignItems: 'center' },
-                      clearanceDistance === dist && { borderColor: '#D32F2F', backgroundColor: '#FFEBEE' },
+                      { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1.5, borderColor: '#334155', backgroundColor: '#0F172A', alignItems: 'center' },
+                      clearanceDistance === dist && { borderColor: '#F87171', backgroundColor: 'rgba(239, 68, 68, 0.18)' },
                     ]}
                     onPress={() => {
                       setClearanceDistance(dist);
                       updatePreference('clearanceAlertDistance', dist);
                     }}>
-                    <Text style={[{ fontSize: 12, fontWeight: '600', color: '#666' }, clearanceDistance === dist && { color: '#D32F2F', fontWeight: '800' }]}>
+                    <Text style={[{ fontSize: 12, fontWeight: '600', color: '#CBD5E1' }, clearanceDistance === dist && { color: '#F87171', fontWeight: '800' }]}>
                       {dist >= 1000 ? `${dist / 1000} km` : `${dist} m`}
                     </Text>
                   </TouchableOpacity>
@@ -1226,7 +1248,7 @@ export default function ProfileScreen() {
 
             {/* Canal de Audio / Salida Sonora */}
             <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>
-              <Text style={{ fontSize: 13, fontWeight: '700', color: '#1A1A1A', marginBottom: 6 }}>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#F8FAFC', marginBottom: 6 }}>
                 🔊 Modo de Aviso de Audio:
               </Text>
               <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -1238,21 +1260,21 @@ export default function ProfileScreen() {
                   <TouchableOpacity
                     key={opt.mode}
                     style={[
-                      { flex: 1, paddingVertical: 8, paddingHorizontal: 4, borderRadius: 8, borderWidth: 1.5, borderColor: '#DDD', alignItems: 'center' },
-                      audioAlertMode === opt.mode && { borderColor: '#1976D2', backgroundColor: '#E3F2FD' },
+                      { flex: 1, paddingVertical: 8, paddingHorizontal: 4, borderRadius: 8, borderWidth: 1.5, borderColor: '#334155', backgroundColor: '#0F172A', alignItems: 'center' },
+                      audioAlertMode === opt.mode && { borderColor: '#38BDF8', backgroundColor: 'rgba(25, 118, 210, 0.22)' },
                     ]}
                     onPress={() => {
                       setAudioAlertMode(opt.mode as any);
                       updatePreference('audioMode', opt.mode);
                     }}>
-                    <Icon name={opt.icon} size={16} color={audioAlertMode === opt.mode ? '#1976D2' : '#666'} />
-                    <Text style={[{ fontSize: 10, fontWeight: '600', color: '#666', marginTop: 2, textAlign: 'center' }, audioAlertMode === opt.mode && { color: '#1976D2', fontWeight: '800' }]}>
+                    <Icon name={opt.icon} size={16} color={audioAlertMode === opt.mode ? '#38BDF8' : '#CBD5E1'} />
+                    <Text style={[{ fontSize: 10, fontWeight: '600', color: '#CBD5E1', marginTop: 2, textAlign: 'center' }, audioAlertMode === opt.mode && { color: '#38BDF8', fontWeight: '800' }]}>
                       {opt.label}
                     </Text>
                   </TouchableOpacity>
                 ))}
               </View>
-              <Text style={{ fontSize: 11, color: '#888', marginTop: 4 }}>
+              <Text style={{ fontSize: 11, color: '#94A3B8', marginTop: 4 }}>
                 * Bluetooth HFP simula una llamada telefónica para pausar la radio del coche al alertar.
               </Text>
             </View>
@@ -1272,8 +1294,8 @@ export default function ProfileScreen() {
                     setTachographEnabled(v);
                     updatePreference('tachographWarningsEnabled', v);
                   }}
-                  trackColor={{ false: '#DDD', true: theme.colors.primary.light }}
-                  thumbColor={tachographEnabled ? theme.colors.primary.main : '#f4f3f4'}
+                  trackColor={{ false: '#334155', true: theme.colors.primary.light }}
+                  thumbColor={tachographEnabled ? theme.colors.primary.main : '#94A3B8'}
                 />
               }
             />
@@ -1283,24 +1305,28 @@ export default function ProfileScreen() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>⚙️ Cuenta</Text>
           <View style={styles.sectionCard}>
-            {/* Panel de activación de administrador */}
-            <AdminActivationPanel />
-            <View style={styles.separator} />
+            {/* Panel de activación de administrador (solo visible en entorno de desarrollo) */}
+            {__DEV__ && (
+              <>
+                <AdminActivationPanel />
+                <View style={styles.separator} />
+              </>
+            )}
             <SettingRow
               icon="information"
               iconColor="#38BDF8"
               title="Acerca de CamperSites Pro"
-              subtitle="v1.0.0 • Soporte: contacto@nexusaiholding.com"
+              subtitle={`v${CURRENT_VERSION} • Soporte: contacto@nexusaiholding.com`}
               onPress={() =>
                 Alert.alert(
-                  'CamperSites Pro v1.0.0',
-                  'Navegación GPS y Asistente de Conducción Especializado para Autocaravanas y Campers.\n\nDesarrollado por NEXUS AI HOLDING.\nContacto y Soporte: contacto@nexusaiholding.com\n\n¿Deseas abrir la Política de Privacidad y Términos?',
+                  `CamperSites Pro v${CURRENT_VERSION}`,
+                  'Navegación GPS y Asistente de Conducción Especializado para Autocaravanas y Campers.\n\nDesarrollado por NEXUS AI HOLDING.\nContacto y Soporte: campersites-pro@nexusaiholding.com\n\n¿Deseas abrir la Política de Privacidad y Términos?',
                   [
                     { text: 'Cerrar', style: 'cancel' },
                     {
                       text: 'Ver Privacidad y Legal',
                       onPress: () =>
-                        Linking.openURL('https://camper.nexusaiholding.com/politica-privacidad.html').catch(() => {}),
+                        Linking.openURL('https://camper.nexusaiholding.com/privacy.html').catch(() => {}),
                     },
                   ]
                 )
@@ -1314,7 +1340,7 @@ export default function ProfileScreen() {
               subtitle="Ayúdanos con 5 estrellas"
               onPress={() =>
                 Linking.openURL('market://details?id=com.campersitespro').catch(() =>
-                  Linking.openURL('https://play.google.com/store/apps/details?id=com.campersitespro')
+                  Linking.openURL('https://play.google.com/store/apps/details?id=com.campersitespro').catch(() => {})
                 )
               }
             />
@@ -1327,231 +1353,15 @@ export default function ProfileScreen() {
           </View>
         </View>
 
-        <Text style={styles.version}>CamperSites Pro v1.0.0 — YRYS</Text>
+        <Text style={styles.version}>CamperSites Pro v{CURRENT_VERSION} — YRYS</Text>
       </ScrollView>
 
-      {/* ============================================ */}
-      {/* MODAL CONFIGURACIÓN VEHÍCULO */}
-      {/* ============================================ */}
-      <Modal visible={showVehicleModal} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>🚐 Mi vehículo</Text>
-              <TouchableOpacity onPress={() => setShowVehicleModal(false)}>
-                <Icon name="close" size={24} color="#666" />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false}>
-              {/* Tipo de vehículo */}
-              <Text style={styles.modalLabel}>Tipo de vehículo</Text>
-              <View style={styles.vehicleTypesGrid}>
-                {VEHICLE_TYPES.map(type => {
-                  const isSelected = tempVehicle.type === type.key;
-                  return (
-                    <TouchableOpacity
-                      key={type.key}
-                      style={[styles.vehicleTypeItem, isSelected && styles.vehicleTypeSelected]}
-                      onPress={() => handleSelectVehicleType(type)}>
-                      <Text style={styles.vehicleTypeEmoji}>{type.emoji}</Text>
-                      <Text style={[styles.vehicleTypeLabel, isSelected && styles.vehicleTypeLabelSelected]}
-                        numberOfLines={2}>
-                        {type.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* Nombre personalizado */}
-              {tempVehicle.type && (
-                <>
-                  <Text style={styles.modalLabel}>Nombre (opcional)</Text>
-                  <TextInput
-                    style={styles.modalInput}
-                    placeholder="Ej: Mi Fiat Ducato"
-                    placeholderTextColor="#999"
-                    value={tempVehicle.name}
-                    onChangeText={t => setTempVehicle({ ...tempVehicle, name: t })}
-                  />
-
-                  <Text style={styles.modalLabel}>Dimensiones</Text>
-                  <View style={styles.dimInputsRow}>
-                    <View style={styles.dimInputGroup}>
-                      <Text style={styles.dimInputLabel}>📏 Largo (m)</Text>
-                      <TextInput
-                        style={styles.dimInput}
-                        keyboardType="decimal-pad"
-                        placeholder="6.0"
-                        placeholderTextColor="#BBB"
-                        value={tempVehicle.length}
-                        onChangeText={t => setTempVehicle({ ...tempVehicle, length: t })}
-                      />
-                    </View>
-                    <View style={styles.dimInputGroup}>
-                      <Text style={styles.dimInputLabel}>↕️ Alto (m)</Text>
-                      <TextInput
-                        style={styles.dimInput}
-                        keyboardType="decimal-pad"
-                        placeholder="2.8"
-                        placeholderTextColor="#BBB"
-                        value={tempVehicle.height}
-                        onChangeText={t => setTempVehicle({ ...tempVehicle, height: t })}
-                      />
-                    </View>
-                  </View>
-                  <View style={styles.dimInputsRow}>
-                    <View style={styles.dimInputGroup}>
-                      <Text style={styles.dimInputLabel}>↔️ Ancho (m)</Text>
-                      <TextInput
-                        style={styles.dimInput}
-                        keyboardType="decimal-pad"
-                        placeholder="2.3"
-                        placeholderTextColor="#BBB"
-                        value={tempVehicle.width}
-                        onChangeText={t => setTempVehicle({ ...tempVehicle, width: t })}
-                      />
-                    </View>
-                    <View style={styles.dimInputGroup}>
-                      <Text style={styles.dimInputLabel}>⚖️ Peso (kg)</Text>
-                      <TextInput
-                        style={styles.dimInput}
-                        keyboardType="number-pad"
-                        placeholder="3500"
-                        placeholderTextColor="#BBB"
-                        value={tempVehicle.weight}
-                        onChangeText={t => setTempVehicle({ ...tempVehicle, weight: t })}
-                      />
-                    </View>
-                  </View>
-
-                  {/* Número de Ejes y MMA */}
-                  <View style={styles.dimInputsRow}>
-                    <View style={styles.dimInputGroup}>
-                      <Text style={styles.dimInputLabel}>🛣️ Número de Ejes</Text>
-                      <TextInput
-                        style={styles.dimInput}
-                        keyboardType="number-pad"
-                        placeholder="2"
-                        placeholderTextColor="#BBB"
-                        value={tempVehicle.axles}
-                        onChangeText={t => setTempVehicle({ ...tempVehicle, axles: t })}
-                      />
-                    </View>
-                    <View style={styles.dimInputGroup}>
-                      <Text style={styles.dimInputLabel}>🔋 Autonomía (km)</Text>
-                      <TextInput
-                        style={styles.dimInput}
-                        keyboardType="number-pad"
-                        placeholder="650"
-                        placeholderTextColor="#BBB"
-                        value={tempVehicle.rangeKm}
-                        onChangeText={t => setTempVehicle({ ...tempVehicle, rangeKm: t })}
-                      />
-                    </View>
-                  </View>
-
-                  {/* Consumo y Capacidad */}
-                  <View style={styles.dimInputsRow}>
-                    <View style={styles.dimInputGroup}>
-                      <Text style={styles.dimInputLabel}>⛽ Depósito/Batería (L/kWh)</Text>
-                      <TextInput
-                        style={styles.dimInput}
-                        keyboardType="decimal-pad"
-                        placeholder="80"
-                        placeholderTextColor="#BBB"
-                        value={tempVehicle.tankCapacity}
-                        onChangeText={t => setTempVehicle({ ...tempVehicle, tankCapacity: t })}
-                      />
-                    </View>
-                    <View style={styles.dimInputGroup}>
-                      <Text style={styles.dimInputLabel}>📊 Consumo medio (L/100km)</Text>
-                      <TextInput
-                        style={styles.dimInput}
-                        keyboardType="decimal-pad"
-                        placeholder="9.5"
-                        placeholderTextColor="#BBB"
-                        value={tempVehicle.avgConsumption}
-                        onChangeText={t => setTempVehicle({ ...tempVehicle, avgConsumption: t })}
-                      />
-                    </View>
-                  </View>
-
-                  {/* Distintivo Ambiental ZBE */}
-                  <Text style={styles.modalLabel}>Distintivo Ambiental DGT / ZBE</Text>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-                    {[
-                      { key: '0', label: '🔵 0 Emisiones' },
-                      { key: 'ECO', label: '🟢 ECO' },
-                      { key: 'C', label: '🟡 Etiqueta C' },
-                      { key: 'B', label: '🟠 Etiqueta B' },
-                      { key: 'SIN_DISTINTIVO', label: '❌ Sin Distintivo' },
-                    ].map(badge => (
-                      <TouchableOpacity
-                        key={badge.key}
-                        style={[
-                          { paddingVertical: 6, paddingHorizontal: 10, borderRadius: 16, borderWidth: 1.5, borderColor: '#DDD', backgroundColor: '#FFF' },
-                          tempVehicle.environmentalBadge === badge.key && { borderColor: theme.colors.primary.main, backgroundColor: theme.colors.primary.main + '15' },
-                        ]}
-                        onPress={() => setTempVehicle({ ...tempVehicle, environmentalBadge: badge.key })}>
-                        <Text style={[{ fontSize: 11, fontWeight: '600', color: '#666' }, tempVehicle.environmentalBadge === badge.key && { color: theme.colors.primary.main, fontWeight: '800' }]}>
-                          {badge.label}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-
-                  {/* Tipo de Combustible */}
-                  <Text style={styles.modalLabel}>Tipo de Carburante / Propulsión</Text>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
-                    {[
-                      { key: 'diesel', label: 'Diésel' },
-                      { key: 'diesel_plus', label: 'Diésel Plus' },
-                      { key: 'gasolina', label: 'Gasolina' },
-                      { key: 'glp', label: 'GLP Autogás' },
-                      { key: 'gnc', label: 'GNC' },
-                      { key: 'electrico', label: '100% Eléctrico' },
-                      { key: 'hibrido', label: 'Híbrido' },
-                    ].map(fuel => (
-                      <TouchableOpacity
-                        key={fuel.key}
-                        style={[
-                          { paddingVertical: 6, paddingHorizontal: 10, borderRadius: 16, borderWidth: 1.5, borderColor: '#DDD', backgroundColor: '#FFF' },
-                          tempVehicle.fuelType === fuel.key && { borderColor: '#1976D2', backgroundColor: '#E3F2FD' },
-                        ]}
-                        onPress={() => setTempVehicle({ ...tempVehicle, fuelType: fuel.key })}>
-                        <Text style={[{ fontSize: 11, fontWeight: '600', color: '#666' }, tempVehicle.fuelType === fuel.key && { color: '#1976D2', fontWeight: '800' }]}>
-                          {fuel.label}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                </>
-              )}
-            </ScrollView>
-
-            {/* Botones */}
-            <View style={styles.modalButtons}>
-              <TouchableOpacity style={styles.modalBtnCancel} onPress={() => setShowVehicleModal(false)}>
-                <Text style={styles.modalBtnCancelText}>Cancelar</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalBtnSave, !tempVehicle.type && { opacity: 0.5 }]}
-                disabled={!tempVehicle.type}
-                onPress={() => saveVehicleConfig(tempVehicle)}>
-                <Text style={styles.modalBtnSaveText}>Guardar</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
       {/* ============================================ */}
       {/* MODAL HERRAMIENTAS PREMIUM */}
       {/* ============================================ */}
       <Modal visible={!!activePremiumTool} animationType="slide" onRequestClose={() => setActivePremiumTool(null)}>
         <View style={{ flex: 1, backgroundColor: '#FFFFFF' }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 48, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: '#EEEEEE' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: Math.max(insets.top + 12, 24), paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: '#EEEEEE' }}>
             <Text style={{ fontSize: 18, fontWeight: '700', color: theme.colors.text.primary }}>
               {activePremiumTool === 'offline' && '🗺️ Mapas Offline'}
               {activePremiumTool === 'stats' && '🏆 Estadísticas y Logros'}
@@ -1588,7 +1398,7 @@ export default function ProfileScreen() {
       <CamperBookingModal
         visible={showBookingModal}
         areaId="area_sierra_madrid_01"
-        areaName="Área Camper Sierra Norte (Madrid)"
+        areaName={bookingAreaName}
         onClose={() => setShowBookingModal(false)}
       />
 
@@ -1596,25 +1406,50 @@ export default function ProfileScreen() {
       <CamperTravelPlannerModal
         visible={showTravelPlannerModal}
         onClose={() => setShowTravelPlannerModal(false)}
-        onOpenB2BBooking={() => {
+        onStartNavigation={async (startCity, endCity, coordinates) => {
+          try {
+            await AsyncStorage.setItem(
+              '@campersites_jump_to_location',
+              JSON.stringify({
+                id: `plan_dest_${Date.now()}`,
+                name: `${endCity} (Itinerario)`,
+                latitude: coordinates[1],
+                longitude: coordinates[0],
+                category: 'AREA_SERVICIOS',
+                address: `Ruta desde ${startCity} hacia ${endCity}`,
+                description: 'Destino de etapa generado por el Planificador Camper',
+                _autoCalculateRoute: true,
+              })
+            );
+            setShowTravelPlannerModal(false);
+            navigation.navigate('Mapa' as never);
+          } catch {
+            setShowTravelPlannerModal(false);
+          }
+        }}
+        onOpenB2BBooking={(overnightName) => {
+          setBookingAreaName(overnightName || 'Área Camper Sierra Norte (Madrid)');
           setShowTravelPlannerModal(false);
           setShowBookingModal(true);
         }}
       />
 
-      {/* MODAL PANEL DE ADMINISTRACIÓN EJECUTIVO */}
-      <AdminDashboardModal
-        visible={showAdminDashboard}
-        initialTab={adminInitialTab}
-        onClose={() => {
-          setShowAdminDashboard(false);
-          loadActivePrivilege();
-        }}
-      />
+      {/* MODAL PANEL DE ADMINISTRACIÓN EJECUTIVO (solo renderizado si autorizado) */}
+      {isAdminAuthorized && (
+        <AdminDashboardModal
+          visible={showAdminDashboard}
+          initialTab={adminInitialTab}
+          onClose={() => {
+            setShowAdminDashboard(false);
+            loadActivePrivilege();
+          }}
+        />
+      )}
 
       {/* MODAL CATÁLOGO OFICIAL DE VEHÍCULOS, MEDIDAS Y RECAMBIOS */}
       <VehicleCatalogModal
         visible={showCatalogModal}
+        initialTab={catalogInitialTab}
         onClose={() => setShowCatalogModal(false)}
         onVehicleSaved={handleVehicleSavedFromCatalog}
       />
@@ -1627,7 +1462,7 @@ export default function ProfileScreen() {
               flexDirection: 'row',
               justifyContent: 'flex-end',
               paddingHorizontal: 16,
-              paddingTop: 48,
+              paddingTop: Math.max(insets.top + 10, 24),
               paddingBottom: 8,
               backgroundColor: '#0F172A',
             }}>
@@ -1886,62 +1721,15 @@ const styles = StyleSheet.create({
 
   // Levels
   levelRow: { flexDirection: 'row', alignItems: 'center', padding: 12, gap: 10 },
-  levelRowCurrent: { backgroundColor: '#F8FFF8' },
+  levelRowCurrent: { backgroundColor: 'rgba(56, 189, 248, 0.12)' },
   levelIcon: { width: 40, height: 40, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
   levelInfo: { flex: 1 },
-  levelName: { fontSize: 15, fontWeight: '500', color: '#333' },
-  levelPerks: { fontSize: 12, color: '#888', marginTop: 1 },
-  levelScore: { fontSize: 13, fontWeight: '600', color: '#AAA', marginRight: 4 },
+  levelName: { fontSize: 15, fontWeight: '600', color: '#F8FAFC' },
+  levelPerks: { fontSize: 12, color: '#94A3B8', marginTop: 1 },
+  levelScore: { fontSize: 13, fontWeight: '600', color: '#CBD5E1', marginRight: 4 },
 
   // Version
-  version: { textAlign: 'center', fontSize: 12, color: '#BBB', marginTop: 20 },
-
-  // Vehicle Modal
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  modalContent: {
-    backgroundColor: '#FFF', borderTopLeftRadius: 24, borderTopRightRadius: 24,
-    padding: 20, maxHeight: '85%',
-  },
-  modalHeader: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20,
-  },
-  modalTitle: { fontSize: 22, fontWeight: '800', color: '#1A1A1A' },
-  modalLabel: { fontSize: 14, fontWeight: '700', color: '#555', marginTop: 16, marginBottom: 8 },
-  vehicleTypesGrid: {
-    flexDirection: 'row', flexWrap: 'wrap', gap: 10,
-  },
-  vehicleTypeItem: {
-    width: '30%', alignItems: 'center', padding: 12, borderRadius: 14,
-    backgroundColor: '#F8F8F8', borderWidth: 2, borderColor: '#F0F0F0',
-  },
-  vehicleTypeSelected: {
-    backgroundColor: theme.colors.primary.main + '12',
-    borderColor: theme.colors.primary.main,
-  },
-  vehicleTypeEmoji: { fontSize: 28, marginBottom: 4 },
-  vehicleTypeLabel: { fontSize: 11, fontWeight: '600', color: '#555', textAlign: 'center' },
-  vehicleTypeLabelSelected: { color: theme.colors.primary.main },
-  modalInput: {
-    backgroundColor: '#F8F8F8', borderRadius: 12, padding: 14,
-    fontSize: 15, color: '#1A1A1A', borderWidth: 1, borderColor: '#E8E8E8',
-  },
-  dimInputsRow: { flexDirection: 'row', gap: 12, marginTop: 8 },
-  dimInputGroup: { flex: 1 },
-  dimInputLabel: { fontSize: 12, fontWeight: '600', color: '#888', marginBottom: 4 },
-  dimInput: {
-    backgroundColor: '#F8F8F8', borderRadius: 12, padding: 12,
-    fontSize: 16, fontWeight: '600', color: '#1A1A1A', textAlign: 'center',
-    borderWidth: 1, borderColor: '#E8E8E8',
-  },
-  modalButtons: { flexDirection: 'row', gap: 12, marginTop: 20, paddingTop: 16, borderTopWidth: 1, borderTopColor: '#F0F0F0' },
-  modalBtnCancel: {
-    flex: 1, padding: 14, borderRadius: 14, backgroundColor: '#F0F0F0', alignItems: 'center',
-  },
-  modalBtnCancelText: { fontSize: 16, fontWeight: '600', color: '#666' },
-  modalBtnSave: {
-    flex: 1, padding: 14, borderRadius: 14, backgroundColor: theme.colors.primary.main, alignItems: 'center',
-  },
-  modalBtnSaveText: { fontSize: 16, fontWeight: '700', color: '#FFF' },
+  version: { textAlign: 'center', fontSize: 12, color: '#94A3B8', marginTop: 20 },
   adminDashboardBanner: {
     flexDirection: 'row',
     alignItems: 'center',

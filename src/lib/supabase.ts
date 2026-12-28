@@ -53,6 +53,29 @@ function createChainableMockQuery() {
   return queryObj;
 }
 
+export let isSupabaseOfflineMock = false;
+
+/**
+ * Cliente mock seguro (fail-closed en login/signup) para modo offline sin credenciales.
+ */
+export function createOfflineFallbackClient(): SupabaseClient {
+  const offlineAuthError = {
+    message: 'Servidor de autenticación no disponible en modo offline. Usa "Continuar sin cuenta" para modo invitado.',
+  };
+  return {
+    auth: {
+      getUser: async () => ({ data: { user: null }, error: null }),
+      getSession: async () => ({ data: { session: null }, error: null }),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+      signInWithPassword: async () => ({ data: { user: null, session: null }, error: offlineAuthError }),
+      signUp: async () => ({ data: { user: null, session: null }, error: offlineAuthError }),
+      signOut: async () => ({ error: null }),
+    },
+    from: () => createChainableMockQuery(),
+    rpc: async () => ({ data: { ok: true }, error: null }),
+  } as unknown as SupabaseClient;
+}
+
 /**
  * Crea cliente Supabase con configuración optimizada
  */
@@ -68,20 +91,9 @@ function createSupabaseClient(): SupabaseClient {
 
   // Validación graceful - permite modo offline si faltan credenciales
   if (isInvalidUrl || isInvalidKey) {
+    isSupabaseOfflineMock = true;
     Logger.warn('Supabase', 'Modo offline activado - Credenciales Supabase no configuradas o plantilla por defecto');
-    // Cliente mock completo y encadenable para modo offline
-    return {
-      auth: {
-        getUser: async () => ({ data: { user: null }, error: null }),
-        getSession: async () => ({ data: { session: null }, error: null }),
-        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-        signInWithPassword: async () => ({ data: { user: null, session: null }, error: null }),
-        signUp: async () => ({ data: { user: null, session: null }, error: null }),
-        signOut: async () => ({ error: null }),
-      },
-      from: () => createChainableMockQuery(),
-      rpc: async () => ({ data: { ok: true }, error: null }),
-    } as unknown as SupabaseClient;
+    return createOfflineFallbackClient();
   }
 
   return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
