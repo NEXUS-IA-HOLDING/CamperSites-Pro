@@ -5,6 +5,8 @@ Solo stdlib Python 3 (sin dependencias externas).
 
 Modos:
   --sync-paypal                           : Sincroniza pagos PayPal (4.99 EUR / 29.99 EUR) -> Supabase Auth app_metadata
+  --process-tx                            : Procesa una única transacción PayPal de forma idempotente (para MCP)
+  --retry-pending                         : Reintenta pagos guardados como pending_user en el ledger
   --activate-email EMAIL --plan PLAN      : Activa o renueva un usuario manualmente (pro_monthly | pro_annual | lifetime)
   --check-email EMAIL                     : Consulta el estado Pro actual de un usuario
   --revoke-email EMAIL                    : Revoca el acceso Pro y vuelve a plan free
@@ -492,6 +494,8 @@ def run_self_test() -> int:
         save_ledger(path, ledger)
         reloaded = load_ledger(path)
         assert "TX123" in reloaded["processed"]
+        # Verificar idempotencia sin red: TX123 ya procesada devuelve 'skipped'
+        assert _process_pro_payment(reloaded, "TX123", "a@b.com", "pro_monthly", 31, "http://invalid", "k", False, False) == "skipped"
 
     print("SELF-TEST OK (paypal_pro_activator.py)")
     return 0
@@ -502,6 +506,8 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--self-test", action="store_true", help="Ejecutar pruebas unitarias locales")
     group.add_argument("--sync-paypal", action="store_true", help="Sincronizar transacciones PayPal y activar Pro")
+    group.add_argument("--process-tx", action="store_true", help="Procesar una transacción PayPal de forma idempotente")
+    group.add_argument("--retry-pending", action="store_true", help="Reintentar transacciones pendientes de registro")
     group.add_argument("--activate-email", help="Activar o renovar Pro para un email exacto")
     group.add_argument("--check-email", help="Consultar estado Pro de un email")
     group.add_argument("--revoke-email", help="Revocar acceso Pro y volver a plan free")
@@ -509,6 +515,9 @@ def main() -> int:
 
     parser.add_argument("--plan", choices=("pro_monthly", "pro_annual", "lifetime"), default="pro_monthly")
     parser.add_argument("--tx-id", default="", help="ID de transacción PayPal opcional para trazabilidad")
+    parser.add_argument("--email", default="", help="Email del comprador (para --process-tx)")
+    parser.add_argument("--amount", default="", help="Importe de la transacción (para --process-tx)")
+    parser.add_argument("--currency", default="EUR", help="Divisa de la transacción (por defecto EUR)")
     parser.add_argument("--ledger", default=DEFAULT_LEDGER_PATH)
     parser.add_argument("--lookback-hours", type=int, default=48)
     parser.add_argument("--dry-run", action="store_true")
@@ -527,6 +536,65 @@ def main() -> int:
         )
 
     supa_url, service_key = _get_supabase_admin_env()
+
+    if args.process_tx:
+        tx_id = args.tx_id.strip()
+        if not tx_id or not args.email.strip() or not str(args.amount).strip():
+            print("ERROR: --process-tx requiere --tx-id, --email y --amount", file=sys.stderr)
+            return 2
+        classified = classify_paypal_pro_payment(args.amount, args.currency)
+        if not classified:
+            print(f"IGNORED: {tx_id} ({args.amount} {args.currency})")
+            return 0
+        email = extract_email_from_text(args.email)
+        if not email:
+            print(f"IGNORED_NO_EMAIL: {tx_id}")
+            return 0
+        plan, days = classified
+        ledger = load_ledger(args.ledger)
+        outcome = _process_pro_payment(
+            ledger,
+            tx_id,
+            email,
+            plan,
+            days,
+            supa_url,
+            service_key,
+            dry_run=args.dry_run,
+            notify=not args.no_notify,
+        )
+        if not args.dry_run:
+            save_ledger(args.ledger, ledger)
+        print(f"TX {tx_id}: {outcome} ({email}, {plan})")
+        return 0
+
+    if args.retry_pending:
+        ledger = load_ledger(args.ledger)
+        activated = 0
+        still_pending = 0
+        for tx_id, entry in list(ledger["pending_user"].items()):
+            if tx_id in ledger["processed"]:
+                ledger["pending_user"].pop(tx_id, None)
+                continue
+            outcome = _process_pro_payment(
+                ledger,
+                tx_id,
+                str(entry.get("email") or ""),
+                str(entry.get("plan") or "pro_monthly"),
+                int(entry.get("days") or 31),
+                supa_url,
+                service_key,
+                dry_run=args.dry_run,
+                notify=not args.no_notify,
+            )
+            if outcome == "activated":
+                activated += 1
+            elif outcome == "pending_user":
+                still_pending += 1
+        if not args.dry_run:
+            save_ledger(args.ledger, ledger)
+        print(f"Retry pending OK: activated={activated} still_pending={still_pending}")
+        return 0
 
     if args.list_pro:
         pros = list_pro_users(supa_url, service_key)
