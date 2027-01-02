@@ -175,6 +175,71 @@ def _validate_version_json(body: bytes) -> Tuple[bool, str]:
     return False, "version.json incompleto"
 
 
+def _validate_apk_headers(
+    content_type: str,
+    content_length: Optional[int],
+    content_encoding: str = "",
+) -> Tuple[bool, str]:
+    if content_encoding.strip() != "":
+        return False, f"Content-Encoding inesperado: {content_encoding.strip()}"
+    if "application/vnd.android.package-archive" not in content_type.lower():
+        return False, f"Content-Type inesperado: {content_type or 'vacío'}"
+    if not isinstance(content_length, int) or content_length < 10_000_000:
+        return False, f"Content-Length inválido: {content_length}"
+    size_mb = content_length / (1024.0 * 1024.0)
+    return True, f"APK OK ({size_mb:.1f} MB, sin encoding)"
+
+
+def _check_apk_direct_https(url: str, timeout: float = 10.0) -> Dict[str, Any]:
+    req_headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
+    req = urllib.request.Request(url, headers=req_headers, method="HEAD")
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", 200)
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            content_type = resp.headers.get("Content-Type", "")
+            content_encoding = resp.headers.get("Content-Encoding", "")
+            raw_len = resp.headers.get("Content-Length")
+            content_length: Optional[int] = int(raw_len) if raw_len and raw_len.isdigit() else None
+            if 200 <= status < 300:
+                v_ok, v_detail = _validate_apk_headers(
+                    content_type, content_length, content_encoding
+                )
+                return {
+                    "name": "APK Direct HTTPS",
+                    "status": "OK" if v_ok else "WARN",
+                    "http_code": status,
+                    "latency_ms": latency_ms,
+                    "detail": v_detail,
+                }
+            return {
+                "name": "APK Direct HTTPS",
+                "status": "WARN",
+                "http_code": status,
+                "latency_ms": latency_ms,
+                "detail": f"HTTP {status}",
+            }
+    except urllib.error.HTTPError as exc:
+        latency_ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "name": "APK Direct HTTPS",
+            "status": "DOWN",
+            "http_code": exc.code,
+            "latency_ms": latency_ms,
+            "detail": f"HTTPError {exc.code}: {exc.reason}",
+        }
+    except Exception as exc:  # pragma: no cover - red externa
+        latency_ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "name": "APK Direct HTTPS",
+            "status": "DOWN",
+            "http_code": 0,
+            "latency_ms": latency_ms,
+            "detail": f"{type(exc).__name__}: {exc}",
+        }
+
+
 def _validate_valhalla(body: bytes) -> Tuple[bool, str]:
     parsed = json.loads(body.decode("utf-8"))
     trip = parsed.get("trip", {})
@@ -297,15 +362,32 @@ def run_watchdog() -> List[Dict[str, Any]]:
         )
     results.append(miteco_check)
 
+    apk_url = "https://nexusaiholding.com/downloads/CamperSites-Pro-v2.2.0.apk"
+
+    def _validate_and_capture_version(body: bytes) -> Tuple[bool, str]:
+        nonlocal apk_url
+        ok, detail = _validate_version_json(body)
+        if ok:
+            try:
+                parsed = json.loads(body.decode("utf-8"))
+                dl = str(parsed.get("downloadUrl", "")).strip()
+                if dl.startswith("https://"):
+                    apk_url = dl
+            except Exception:
+                pass
+        return ok, detail
+
     results.append(
         _http_check(
             "Landing & OTA version.json",
             "https://camper.nexusaiholding.com/version.json",
             timeout=10.0,
             read_bytes=16384,
-            validator=_validate_version_json,
+            validator=_validate_and_capture_version,
         )
     )
+
+    results.append(_check_apk_direct_https(apk_url, timeout=10.0))
 
     supa_url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
     supa_key = (os.environ.get("SUPABASE_KEY") or os.environ.get("SUPABASE_ANON_KEY") or "").strip()
@@ -453,6 +535,13 @@ def run_self_test() -> int:
     # 4. Validador MITECO
     assert _validate_miteco(b'{"ResultadoConsulta":"OK","ListaEESSPrecio":[]}')[0] is True
     assert _validate_miteco(b"<html>503</html>")[0] is False
+
+    # 4b. Validador cabeceras APK directo
+    assert _validate_apk_headers("application/vnd.android.package-archive", 45666915, "")[0] is True
+    assert _validate_apk_headers("application/octet-stream", 45666915, "")[0] is False
+    assert _validate_apk_headers("application/vnd.android.package-archive", 1024, "")[0] is False
+    assert _validate_apk_headers("application/vnd.android.package-archive", 45666915, "gzip")[0] is False
+    assert _validate_apk_headers("application/vnd.android.package-archive", None, "")[0] is False
 
     # 5. Formato de informe watchdog
     fake_checks = [

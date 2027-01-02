@@ -141,7 +141,7 @@ export const UpdateAvailableBanner: React.FC<UpdateAvailableBannerProps> = ({
   const handleOpenFallbackWeb = () => {
     const webUrl =
       releaseInfo.fallbackUrl ||
-      'https://nexus-ia-holding.github.io/CamperSites-Pro/#descarga';
+      'https://camper.nexusaiholding.com/#descarga';
     Linking.openURL(webUrl).catch(() => {});
   };
 
